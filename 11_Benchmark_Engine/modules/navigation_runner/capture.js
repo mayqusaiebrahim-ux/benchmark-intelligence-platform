@@ -67,6 +67,87 @@ export async function takeViewportScreenshot(page, path, { timeoutMs = SCREENSHO
   }
 }
 
+// Full-page captures are capped: enough for a homepage, bounded in memory and
+// still readable once the vision model downscales it.
+export const FULL_PAGE_MAX_HEIGHT = 6000;
+const POPUP_SETTLE_MS = 2500;
+// A tall page is also saved in readable slices (<shot>.part1.png, ...) because
+// a vision model shrinks one very tall image until its text is unreadable.
+export const SLICE_HEIGHT = 1500;
+
+/**
+ * Close promotional / sign-in / newsletter dialogs that cover a base page.
+ * Only ever presses Escape or a control that reads as "close" inside a dialog;
+ * never a call-to-action. Never throws. Returns how many were closed.
+ */
+export async function dismissPopups(page, { settleMs = POPUP_SETTLE_MS, rounds = 3 } = {}) {
+  let closed = 0;
+  try {
+    await page.waitForTimeout(settleMs); // such dialogs open a moment after load
+    for (let i = 0; i < rounds; i++) {
+      const state = await page.evaluate(() => {
+        const vis = (el) => {
+          const r = el.getBoundingClientRect();
+          const st = getComputedStyle(el);
+          return r.width > 100 && r.height > 80 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0;
+        };
+        const dialog = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')).find(vis);
+        if (!dialog) return 'none';
+        const closeRe = /^(close|dismiss|not now|no,? thanks|maybe later|skip|×|✕|✖|x|إغلاق|ليس الآن|لاحقا)|\b(close|dismiss)\b|إغلاق/i;
+        const btn = Array.from(dialog.querySelectorAll('button, [role="button"], a[aria-label]')).find((el) => {
+          const name = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '').trim();
+          return name && name.length <= 40 && closeRe.test(name) && el.getClientRects().length;
+        });
+        document.querySelectorAll('[data-bench-popup-close]').forEach((e) => e.removeAttribute('data-bench-popup-close'));
+        if (!btn) return 'dialog';
+        btn.setAttribute('data-bench-popup-close', '1');
+        return 'closable';
+      });
+      if (state !== 'closable' && state !== 'dialog') break;
+      if (state === 'closable') await page.locator('[data-bench-popup-close="1"]').first().click({ timeout: 2500 });
+      else await page.keyboard.press('Escape');
+      await page.waitForTimeout(600);
+      closed++;
+    }
+  } catch (err) {
+    logInfo('Navigation Runner: popup dismissal skipped', { error: String(err.message).split('\n')[0] });
+  }
+  return closed;
+}
+
+/**
+ * Screenshot the whole page from the top, up to FULL_PAGE_MAX_HEIGHT. Scrolls
+ * through first so lazy-loaded sections render. Falls back to the viewport.
+ */
+export async function takeFullPageScreenshot(page, path, { timeoutMs = SCREENSHOT_TIMEOUT_MS } = {}) {
+  try {
+    const size = await page.evaluate(async (max) => {
+      const height = () => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+      for (let y = 0; y < Math.min(height(), max); y += window.innerHeight) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      window.scrollTo(0, 0);
+      await new Promise((r) => setTimeout(r, 400));
+      return { width: window.innerWidth, height: Math.min(height(), max) };
+    }, FULL_PAGE_MAX_HEIGHT);
+    if (size && size.width > 0 && size.height > 0) {
+      await page.screenshot({ path, fullPage: true, clip: { x: 0, y: 0, width: size.width, height: size.height }, timeout: timeoutMs * 2 });
+      let slices = 0;
+      if (size.height > SLICE_HEIGHT) {
+        for (let y = 0; y < size.height; y += SLICE_HEIGHT) {
+          await page.screenshot({ path: `${path}.part${slices + 1}.png`, fullPage: true, clip: { x: 0, y, width: size.width, height: Math.min(SLICE_HEIGHT, size.height - y) }, timeout: timeoutMs });
+          slices++;
+        }
+      }
+      return { method: 'playwright', fullPage: true, slices };
+    }
+  } catch (err) {
+    logInfo('Navigation Runner: full-page capture failed — capturing the viewport', { error: String(err.message).split('\n')[0] });
+  }
+  return { ...(await takeViewportScreenshot(page, path, { timeoutMs })), fullPage: false };
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = join(__dirname, '..', '..', '..');
 
@@ -144,24 +225,17 @@ export async function captureStepEvidence(page, { companySlug, runId, index, ste
   }
 
   try {
-    // Render Free (512MB) memory optimization: viewport-only capture
-    // (fullPage: false, the default) instead of fullPage:true. A full-page
-    // capture forces Chromium to rasterize the entire scrollable page
-    // height into one buffer — for a long page that can be several times
-    // the viewport size, and was the single largest Chromium memory spike
-    // in the whole pipeline. The viewport (Playwright's default 1280x720,
-    // unchanged) still captures whatever's above the fold — in practice the
-    // primary interactive element for the mapped feature (chat box, search
-    // bar, etc.), which is what Vision/Reasoning actually need — at a
-    // small, bounded, predictable memory cost regardless of page length.
-    // Live finding (Saudia on Render's 0.15-CPU instance): the screenshot was
-    // taken while a script-rendered homepage was still blank. Wait, bounded,
-    // until the viewport shows some real content; if it never does, capture
-    // anyway — featureVisionStage then refuses a blank capture as evidence.
+    // A base page (homepage) is captured whole, with covering popups closed.
+    // Other steps keep the viewport: there a dialog or panel can BE the feature.
+    // CAPTURE_FULL_PAGE=false restores viewport-only on a memory-tight host.
     await waitForRenderedContent(page);
-    const shot = await takeViewportScreenshot(page, screenshotPath);
+    const basePage = step.id === 'step_01_entry' && !step.goal_driven;
+    const popupsClosed = basePage ? await dismissPopups(page) : 0;
+    const shot = basePage && process.env.CAPTURE_FULL_PAGE !== 'false'
+      ? await takeFullPageScreenshot(page, screenshotPath)
+      : await takeViewportScreenshot(page, screenshotPath);
     screenshotSaved = true;
-    logInfo('Navigation Runner: screenshot written', { screenshotPath, stepId: step.id, fullPage: false, method: shot.method });
+    logInfo('Navigation Runner: screenshot written', { screenshotPath, stepId: step.id, fullPage: !!shot.fullPage, method: shot.method, popupsClosed });
   } catch (err) {
     // Intentional swallow, unchanged — capture failure shouldn't crash the
     // run (reflected in metadata below). Logged, not rethrown: rethrowing

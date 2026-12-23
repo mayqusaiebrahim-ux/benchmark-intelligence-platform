@@ -26,7 +26,7 @@
  * intentional: matches every prior sprint's choice to duplicate a few lines
  * rather than export a private helper from a frozen Engine file.
  */
-import { readFileSync, mkdirSync, writeFileSync } from 'fs';
+import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'fs';
 import { extname, join } from 'path';
 import { VisionProvider } from './VisionProvider.js';
 import { buildVisionAnalysisPrompt } from '../../../11_Benchmark_Engine/modules/analysis/promptBuilder.js';
@@ -96,9 +96,18 @@ function encodeScreenshotAsDataUri(screenshotPath) {
 }
 
 function buildDetectionPrompt({ screenshotPath }) {
-  const imageDataUri = encodeScreenshotAsDataUri(screenshotPath);
-  const userInstruction = `Analyze the attached screenshot of a single web page
-viewport. Return a JSON object with exactly these keys: ${DETECTION_FIELDS.join(', ')}.
+  // Slices of a full-page capture, when the capture step saved them.
+  const parts = [];
+  while (existsSync(`${screenshotPath}.part${parts.length + 1}.png`)) parts.push(`${screenshotPath}.part${parts.length + 1}.png`);
+  const images = (parts.length ? parts : [screenshotPath]).map((p) => ({ type: 'image_url', image_url: { url: encodeScreenshotAsDataUri(p) } }));
+  const scope = parts.length
+    ? `The ${parts.length} attached images are consecutive sections, top to bottom, of ONE
+full web page. Treat them as one page and cover every section; the first image is
+what is visible on load.
+
+`
+    : '';
+  const userInstruction = `${scope}Analyze the attached screenshot of a single web page. Return a JSON object with exactly these keys: ${DETECTION_FIELDS.join(', ')}.
 Each *_detected key is an array (empty if none found) describing what is
 structurally visible (e.g. navigation_detected: [{label, position}]). page_type is
 a short string. observations is an array of short strings — confident facts you can
@@ -116,7 +125,7 @@ content, untested interactions, or features being absent from the site.`;
         role: 'user',
         content: [
           { type: 'text', text: userInstruction },
-          { type: 'image_url', image_url: { url: imageDataUri } },
+          ...images,
         ],
       },
     ],
