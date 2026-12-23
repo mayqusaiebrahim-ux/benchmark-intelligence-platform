@@ -1732,6 +1732,8 @@ a.ev-omnibox:hover { color: var(--accent); }
 }
 .report-limits-tag { font-size: var(--fs-eyebrow); font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
 .report-limits p { font-size: 13.5px; line-height: 1.7; color: var(--text-2); margin: 0; }
+.report-reused-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.wiz-usage { font-size: var(--fs-meta); color: var(--text-2); margin: 12px 0 0; }
 
 /* Assessment */
 .report-assess { margin: 0 0 34px; }

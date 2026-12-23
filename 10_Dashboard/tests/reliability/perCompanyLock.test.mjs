@@ -75,6 +75,7 @@ test('actionableFailureMessage: plain-language text for bot blocks and manual-ca
   t.after(() => m.restore());
   const { actionableFailureMessage } = await import(`${LIB('benchmarkService.js')}?bust=${Math.random()}`);
   assert.match(actionableFailureMessage('Stage "navigation_runner" failed: BOT_PROTECTION_BLOCKED: Emirates…'), /Capture manually/);
+  assert.match(actionableFailureMessage('Stage "feature_vision" failed: TARGET_NOT_REACHED: automated navigation to "AI Chat" stopped at: max_steps_exceeded'), /no analysis cost/);
   assert.match(actionableFailureMessage('ASSISTED_CAPTURE_CLOSED: the capture window was closed'), /window was closed/);
   assert.match(actionableFailureMessage('ASSISTED_CAPTURE_UNAVAILABLE: Capture manually opens a browser window on your own computer'), /own computer/);
   assert.equal(actionableFailureMessage('some other error'), null);

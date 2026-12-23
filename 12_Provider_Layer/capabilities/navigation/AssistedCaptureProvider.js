@@ -97,6 +97,9 @@ async function launchContext({ profileDir, headless }) {
     args: headless ? [] : ['--start-maximized'],
     // Don't advertise automation — a real person is driving this window.
     ignoreDefaultArgs: ['--enable-automation'],
+    // Playwright adds --no-sandbox by default; real Chrome doesn't, and bot
+    // protection can key on it (Chrome even shows an "unsupported flag" bar).
+    chromiumSandbox: true,
   };
   // Prefer the analyst's installed Google Chrome (far less likely to be
   // challenged than bundled Chromium); fall back to Playwright's Chromium.

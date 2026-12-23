@@ -30,9 +30,23 @@ import { detectBlockedPage } from '../runtime/pageBlockDetector.js';
 export function markBlockedSteps(steps = []) {
   const blocked = [];
   for (const step of steps) {
+    if (!step || step.status === 'skipped') continue;
+    // The navigation agent already saw a bot-protection gate during the run
+    // (autonomousNavigator stops with targetStatus blocked_bot_protection).
+    // Treat it as blocked even though the step "failed", so the run stops
+    // here instead of paying Vision + Reasoning to analyse a captcha.
+    if (step.goal && step.goal.targetStatus === 'blocked_bot_protection') {
+      const reason = String(step.goal.blocker || step.error || 'the site showed a bot-protection check')
+        .replace(/^Blocked by the website's bot protection:\s*/i, '');
+      step.status = 'blocked';
+      step.error = `Blocked by the website's bot protection: ${reason}`;
+      step.goal = { ...step.goal, targetReached: false, blocker: reason };
+      blocked.push({ step_id: step.step_id, id: 'agent_detected', reason });
+      continue;
+    }
     // A step that failed only because its screenshot didn't save still loaded
     // a page — check it, so a block page is reported as a block.
-    if (!step || step.status === 'skipped' || (step.status === 'failed' && !step.capture_failed)) continue;
+    if (step.status === 'failed' && !step.capture_failed) continue;
     let html = '';
     try {
       if (step.html_snapshot_path && existsSync(step.html_snapshot_path)) html = readFileSync(step.html_snapshot_path, 'utf8');

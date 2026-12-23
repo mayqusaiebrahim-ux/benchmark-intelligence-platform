@@ -10,7 +10,8 @@
     "test:correctness": "node --experimental-test-module-mocks --test-isolation=process --test \"../13_Orchestrator/tests/feature/*.test.mjs\"",
     "test:auth": "node --experimental-test-module-mocks --test-isolation=process --test \"tests/auth/*.test.mjs\"",
     "test:reliability": "node --experimental-test-module-mocks --test-isolation=process --test \"tests/reliability/*.test.mjs\"",
-    "test": "npm run test:correctness && npm run test:persistence && npm run test:auth && npm run test:reliability"
+    "test:cost": "node --experimental-test-module-mocks --test-isolation=process --test \"tests/cost/*.test.mjs\"",
+    "test": "npm run test:correctness && npm run test:persistence && npm run test:auth && npm run test:reliability && npm run test:cost"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",

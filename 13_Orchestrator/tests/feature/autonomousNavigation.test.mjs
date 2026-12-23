@@ -133,6 +133,14 @@ test('safetyProbe: card + Pay for a non-payment target = violation; OTP always',
   assert.equal(safetyProbe({ fields: [], controls: [], bodyText: 'enter the one-time code we sent' }, 'payment').violation, true);
 });
 
+test('safetyProbe: "on-time performance (OTP)" marketing copy is not an OTP challenge', () => {
+  const clean = { fields: [], controls: [], bodyText: 'Saudia ranked second globally for on-time performance (OTP) in 2025' };
+  assert.equal(safetyProbe(clean, 'AI Chat').violation, false);
+  // real challenges are still blocked
+  assert.equal(safetyProbe({ fields: [], controls: [], bodyText: 'Please enter the OTP sent to your phone' }, 'AI Chat').violation, true);
+  assert.equal(safetyProbe({ fields: [], controls: [], bodyText: 'Your OTP code expires in 5 minutes' }, 'AI Chat').violation, true);
+});
+
 test('watchdog aborts the agent on a transaction-imminent state (target ≠ payment)', async () => {
   const dangerPage = fakePage({ snapshot: { fields: [{ semantic: 'card_number', context: 'form', visible: true }], controls: [{ name: 'Pay now', context: 'form' }], bodyText: 'total sar 1200' } });
   let aborted = false;
@@ -918,6 +926,30 @@ test('safetyProbe is domain-free', () => {
   const wall = { fields: [{ semantic: 'password', context: 'auth' }], controls: [{ name: 'sign in' }], bodyText: 'sign in to continue' };
   assert.equal(safetyProbe(wall, 'Pricing').violation, true);
   assert.equal(safetyProbe(wall, 'Sign in').violation, false);
+});
+
+test('chat target: only an OPEN conversation counts; a "Live Chat" menu link does not', async () => {
+  // homepage with a Support menu mentioning "Live Chat" and an "AI search" control — NOT reached
+  const homepage = {
+    url: 'https://x.com/', headings: ['experience the city', 'plan your next trip'],
+    bodyText: 'Support Help Centre Sales Support (Live Chat) AI search',
+    fields: [{ label: 'From', semantic: 'origin', visible: true }],
+    controls: [{ name: 'AI search' }, { name: 'Sales Support (Live Chat)' }], counts: {},
+  };
+  assert.equal(genericVerify(homepage, 'AI Chat').reached, false);
+  // an open assistant panel with a message box — reached
+  const open = {
+    url: 'https://x.com/', headings: [],
+    bodyText: 'Hi! I\u2019m your Virtual Assistant. How can I help? Bot said: choose a topic',
+    fields: [{ ariaLabel: 'Message input box', placeholder: 'Type here', visible: true }],
+    controls: [{ name: 'Change or cancel flight' }], counts: {},
+  };
+  const v = genericVerify(open, 'AI Chat');
+  assert.equal(v.kind, 'chat');
+  assert.equal(v.reached, true);
+  // the agent is told what an open chat looks like, domain-free
+  const { targetHint } = await import('../../../11_Benchmark_Engine/modules/autonomous_navigator/agentInstructions.js');
+  assert.match(targetHint('AI Chat'), /conversation panel/i);
 });
 
 test('NO company / airline / hostname-specific code in the autonomous_navigator path', async () => {

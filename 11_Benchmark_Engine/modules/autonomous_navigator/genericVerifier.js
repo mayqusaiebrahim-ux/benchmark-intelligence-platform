@@ -115,11 +115,26 @@ const KIND_PATTERNS = [
   // "booking confirmation email sent" — still matches, but a step label
   // mentioning the word in passing does not.
   ['confirmation', /\b(thank you|order (confirmed|placed)|you're all set|booking (confirmed|reference)|confirmation (number|code|email|sent)|(order|booking) confirmation\b)/i, () => true],
+  // An OPEN conversation surface: a message input AND assistant-style copy.
+  // A link that merely says "Live Chat" is not this — that is the false
+  // positive this kind exists to prevent (see CHAT_FEATURE below).
+  ['chat', /\b(virtual assistant|chat ?bot|ai (travel )?(companion|assistant)|your (ai )?(travel )?(companion|assistant)|how can i (help|assist)|ask me anything|bot said|i[’']m still a beta)\b/i, (o) => hasChatInput(o)],
   ['results', /\b(results|listings?|we found|showing \d+|\d+ (results|options|properties|flights|items))\b/i, (o) => count(o) >= 3],
   ['form', /\b(please (enter|provide|fill)|required fields?|your (details|information))\b/i, (o) => (o.fields || []).length >= 3],
 ];
 
 function hasField(o, sem) { return (o.fields || []).some((f) => (f.semantic || '') === sem); }
+// A visible text input whose own name says "message / type here / ask" — the
+// input of a conversation, not a site-search or booking field.
+function hasChatInput(o) {
+  return (o.fields || []).some((f) => f.visible !== false
+    && /\b(message|type (here|a message|your (message|question))|write a message|send a message|ask (me|a question|anything))\b/i
+      .test(`${f.label || ''} ${f.ariaLabel || ''} ${f.placeholder || ''}`));
+}
+// Features that mean "the AI / chat surface itself". For these, a nav link or
+// menu item that mentions chat is NOT evidence of arrival — only an open
+// conversation surface (kind === 'chat') is.
+const CHAT_FEATURE = /\b(chat|chatbot|assistant|copilot|ai (search|planner|assistant|companion))\b/i;
 function count(o) {
   const c = o.counts || {};
   return Math.max(Number(c.flightCards || 0), Number(c.fareCards || 0), Number(c.priceTags || 0), (o.controls || []).filter((x) => /\b(select|choose|view|book|add)\b/i.test(x.name || '')).length);
@@ -138,10 +153,11 @@ export function pageKind(observation) {
 // Kinds that identify a page on their own. "form" is deliberately NOT here:
 // pageKind() falls back to "form" for any page with 4+ fields, so it says
 // "this page has inputs", not "this page is the requested experience".
-const SPECIFIC_KINDS = new Set(['login', 'signup', 'cart', 'checkout', 'payment', 'confirmation', 'results']);
+const SPECIFIC_KINDS = new Set(['login', 'signup', 'cart', 'checkout', 'payment', 'confirmation', 'results', 'chat']);
 
 // Which page kinds satisfy which feature intent.
 const FEATURE_KIND_HINTS = [
+  [CHAT_FEATURE, ['chat']],
   [/(sign ?in|log ?in|login)/, ['login']],
   [/(sign ?up|register|create account|account creation|get started|join)/, ['signup']],
   [/(payment|billing)/, ['payment', 'checkout']],
@@ -338,7 +354,12 @@ export function genericVerify(observation, featureLabel) {
   const lexicalMatch = inHeading.length > 0 || inUrl.length > 0;
   const specificKind = wantKinds.includes(kind) && SPECIFIC_KINDS.has(kind);
   const structuralMatch = actionableControlMatch || matchingControls.length >= 2 || (matchingControls.length >= 1 && matchingFields.length >= 1);
-  const identified = lexicalMatch || specificKind || structuralMatch;
+  // Chat/assistant targets: only an open conversation surface identifies them.
+  // A heading, URL or control that merely mentions "chat" (a Support menu's
+  // "Live Chat" link) previously declared a plain homepage "reached".
+  const identified = CHAT_FEATURE.test(String(featureLabel || ''))
+    ? specificKind
+    : (lexicalMatch || specificKind || structuralMatch);
   const scoreReached = confidence === 'high' || confidence === 'medium';
   const reached = scoreReached && identified;
   if (scoreReached && !identified) {

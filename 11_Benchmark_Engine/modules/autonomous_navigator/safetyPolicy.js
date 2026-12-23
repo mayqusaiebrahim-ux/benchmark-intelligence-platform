@@ -144,7 +144,10 @@ export function safetyProbe(observation, target) {
   const hasCardField = fields.some((f) => /^card_/.test(f.semantic || ''));
   const hasPasswordField = fields.some((f) => f.semantic === 'password');
   const hasPayButton = controls.some((c) => SAFETY.TRANSACTION_RE.test(c.name || ''));
-  const hasOtpCopy = /\b(one[- ]time (code|password|pin)|verification code|enter the code we sent|2fa|otp)\b/i.test(body);
+  // A bare "OTP" is NOT enough: marketing copy such as "on-time performance
+  // (OTP)" once stopped a run on a perfectly normal page. Require OTP to appear
+  // as a challenge ("enter the OTP", "OTP code/sent").
+  const hasOtpCopy = /\b(one[- ]time (code|password|pin)|verification code|enter the code we sent|2fa|two[- ]factor)\b|\b(enter|type|resend|your|the|an?)\s+otp\b|\botp\s+(code|sent|has been sent|expires?|verification)\b/i.test(body);
 
   // Card field + a transaction-submit control, when the target is NOT a
   // payment/checkout page → the agent went past the safe line.

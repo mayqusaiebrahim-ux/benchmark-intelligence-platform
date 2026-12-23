@@ -109,11 +109,5 @@ services:
         sync: false
       - key: R2_BUCKET
         sync: false
-    # A persistent Disk is still declared, but is no longer load-bearing:
-    # with R2 configured the generated state is safe regardless of whether
-    # this instance type actually provisions the Disk. On a plan without
-    # Disk support the mount is simply ignored and R2 covers persistence.
-    disk:
-      name: benchmark-data
-      mountPath: /opt/render/project/src
-      sizeGB: 2
+    # No persistent Disk: generated state is kept in R2 (above). Render also
+    # rejects a disk mounted at the project source directory.

@@ -40,6 +40,17 @@ const EXTRA_TEXT_SIGNATURES = [
 // challenge iframe on a short page counts.
 const IMPERVA_CHALLENGE_IFRAME = /<iframe\b[^>]*\bsrc="[^"]*_Incapsula_Resource\?[^"]*incident_id=/i;
 
+// A human-verification gate the SITE ITSELF puts in front of the content —
+// a modal with a Cloudflare Turnstile / hCaptcha / reCAPTCHA widget, not a
+// CDN interstitial (live: mindtrip.ai/chat served headless Chromium an
+// "Additional Verification — Please complete the verification to proceed"
+// modal with a Turnstile checkbox; the agent spent its whole 25-call budget
+// re-opening it). Both halves are required — the widget markup AND the
+// wording — on a short page: plenty of normal pages load Turnstile or
+// reCAPTCHA invisibly, and plenty mention "verification" in passing.
+const HUMAN_CHECK_WIDGET = /cf-turnstile-response|class="[^"]*\bcf-turnstile\b|challenges\.cloudflare\.com\/(?:turnstile|cdn-cgi\/challenge-platform)|h-captcha-response|class="[^"]*\bh-captcha\b|g-recaptcha-response/i;
+const HUMAN_CHECK_TEXT = /\b(?:verify (?:that )?you(?:'|’)?re (?:a )?human|verify you are (?:a )?human|confirm (?:that )?you(?:'|’)?re (?:a )?human|complete the (?:security |human )?verification to (?:proceed|continue)|please complete the (?:security |human )?verification|human verification)\b/i;
+
 // Vendor challenge pages are unambiguous at any length; generic wording
 // ("captcha", "security check") only counts on a short, interstitial-sized page.
 const VENDOR_IDS = new Set(['cloudflare_challenge', 'akamai_challenge', 'imperva_challenge', 'perimeterx_challenge', 'explicit_permanent_block']);
@@ -75,6 +86,13 @@ export function detectBlockedPage({ url = '', title = '', html = '', text } = {}
 
   if (IMPERVA_CHALLENGE_IFRAME.test(String(html)) && visible.length < SHORT_PAGE_CHARS) {
     return { blocked: true, id: 'imperva_challenge', reason: 'bot protection detected (imperva_challenge: the page is an Imperva security-check iframe)' };
+  }
+
+  if (visible.length < SHORT_PAGE_CHARS && HUMAN_CHECK_WIDGET.test(String(html))) {
+    const m = visible.match(HUMAN_CHECK_TEXT) || String(title).match(HUMAN_CHECK_TEXT);
+    if (m) {
+      return { blocked: true, id: 'human_verification', reason: `the page asks to "${m[0].slice(0, 90)}" (a human-verification check) — the site blocked the automated browser` };
+    }
   }
 
   for (const [id, re] of EXTRA_TEXT_SIGNATURES) {

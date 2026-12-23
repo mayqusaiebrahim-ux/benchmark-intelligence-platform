@@ -68,6 +68,9 @@ export function actionableFailureMessage(message) {
   if (/BOT_PROTECTION_BLOCKED|blocked_bot_protection/.test(m)) {
     return 'This website blocked the automated browser (bot protection), so nothing real was captured. Use “Capture manually” to open the site yourself and capture the page.';
   }
+  if (/TARGET_NOT_REACHED/.test(m)) {
+    return 'The automated browser could not reach this page on the website, so the run stopped before any AI analysis (no analysis cost). Run it again, or use “Capture manually” to open the site yourself and capture the page.';
+  }
   if (/BLANK_PAGE_CAPTURED/.test(m)) {
     return 'The website loaded but showed a blank page to the automated browser, so nothing real was captured and no report was written. Run it again, or use “Capture manually”.';
   }

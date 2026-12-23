@@ -21,6 +21,8 @@ import { authMiddleware, requireUser, getIdentity, authStatus, displaySnapshot, 
 // startBenchmark() stub is intentionally left untouched and unused — the
 // Engine itself is not modified by this sprint.
 import { startBenchmark, getRunStatus } from './lib/benchmarkService.js';
+import { findReusableReport, applyReuse, clearCompanySection, plannedRealRuns, reuseWindowDays } from './lib/reportReuse.js';
+import { checkRunAllowed, usageFor } from './lib/runLimits.js';
 import { BenchmarkScheduler } from '../11_Benchmark_Engine/scheduler/BenchmarkScheduler.js';
 import { EVENTS } from '../11_Benchmark_Engine/scheduler/progressEvents.js';
 import { logInfo, logError } from '../shared/logger.mjs';
@@ -635,6 +637,16 @@ app.post('/api/requests', async (req, res) => {
     return res.status(400).json({ error: 'At least one competitor is required' });
   }
 
+  // Monthly run limit: refuse up front a request that could not run at all,
+  // instead of creating it and leaving its items stuck in "queued". Companies
+  // that will be served from a recent report cost nothing and are not counted.
+  const needed = plannedRealRuns(PROJECT, {
+    benchmarkType: benchmark_type, feature: String(feature).trim(),
+    scope: Array.isArray(scope) ? scope : [], competitors, fresh: req.body?.fresh === true,
+  });
+  const allowed = checkRunAllowed(PROJECT, req.identity.userId, needed);
+  if (!allowed.ok) return res.status(429).json({ error: allowed.error, usage: allowed.usage });
+
   try {
     // Ownership is assigned from the authenticated session — the browser
     // payload can never choose `created_by` (any created_by/created_by_* in
@@ -654,8 +666,17 @@ app.post('/api/requests', async (req, res) => {
   }
 });
 
-app.patch('/api/requests/:id/items/:slug', (req, res) => {
-  if (!ownedRequestOr404(req, res, req.params.id)) return;
+// requestId:slug pairs whose reuse copy is in flight — a second click during
+// the (short) async copy must not start a run or a second copy.
+const reuseInFlight = new Set();
+
+app.patch('/api/requests/:id/items/:slug', async (req, res) => {
+  const owned = ownedRequestOr404(req, res, req.params.id);
+  if (!owned) return;
+  const flightKey = `${req.params.id}:${req.params.slug}`;
+  if (reuseInFlight.has(flightKey)) {
+    return res.status(409).json({ error: 'This benchmark is already being prepared. Wait a moment, then refresh.' });
+  }
   try {
     const stage = req.body?.stage;
 
@@ -677,8 +698,62 @@ app.patch('/api/requests/:id/items/:slug', (req, res) => {
     const captureMode = stage === 'preparing'
       ? (req.body?.capture_mode === 'assisted' ? 'assisted' : 'auto')
       : undefined;
-    const request = setStage(PROJECT, req.params.id, req.params.slug, stage,
-      captureMode ? { capture_mode: captureMode } : {});
+    const fresh = req.body?.fresh === true;
+    const ownedItem = (owned.items || []).find(i => i.slug === req.params.slug);
+
+    // ── Reuse a recent report instead of paying for a new AI run. Only for an
+    //    automatic Feature Benchmark start; "Capture manually" and an explicit
+    //    fresh run always run the pipeline. If the copy fails for any reason
+    //    the code falls through to a normal run — reuse never loses a result.
+    if (stage === 'preparing' && !fresh && captureMode === 'auto'
+        && owned.benchmark_type === 'Feature Benchmark' && ownedItem) {
+      const source = findReusableReport(PROJECT, {
+        feature: owned.feature, scope: owned.scope, slug: ownedItem.slug,
+        url: ownedItem.url, excludeRequestId: owned.id,
+      });
+      if (source) {
+        reuseInFlight.add(flightKey);
+        try {
+          await applyReuse(PROJECT, { request: owned, item: ownedItem, source });
+          const now = new Date().toISOString();
+          const date = String(source.completedAt).slice(0, 10);
+          const request = setStage(PROJECT, owned.id, ownedItem.slug, 'completed', {
+            started_at: now,
+            completed_at: now,
+            execution_status: 'success',
+            execution_message: `Reused the report from ${date} — no new AI run, no cost. Start a fresh run to capture the site again.`,
+            user_facing_message: true,
+            capture_mode: captureMode,
+            reused_from: { request_id: source.requestId, completed_at: source.completedAt },
+          });
+          return res.json({ ...request, reused: true });
+        } catch (err) {
+          logError('report reuse failed — running the pipeline instead', { requestId: owned.id, slug: ownedItem.slug, error: err.message });
+        } finally {
+          reuseInFlight.delete(flightKey);
+        }
+      }
+    }
+
+    // ── Monthly per-user limit on REAL runs (first runs and retries).
+    if (stage === 'preparing') {
+      const allowed = checkRunAllowed(PROJECT, req.identity.userId, 1);
+      if (!allowed.ok) return res.status(429).json({ error: allowed.error, usage: allowed.usage });
+    }
+
+    const meta = captureMode ? { capture_mode: captureMode } : {};
+    if (stage === 'preparing') {
+      meta.record_run = true;      // counted by the monthly limit
+      meta.reused_from = null;     // a real run replaces any reused section
+    }
+    const request = setStage(PROJECT, req.params.id, req.params.slug, stage, meta);
+
+    // A fresh run of an item that had a reused section: drop that section so
+    // the report writer does not end up with two sections for one company.
+    if (stage === 'preparing' && ownedItem?.reused_from) {
+      await clearCompanySection(PROJECT, { request: owned, slug: ownedItem.slug })
+        .catch(err => logError('could not clear reused section before fresh run', { requestId: owned.id, error: err.message }));
+    }
     res.json(request);
 
     // "Run Benchmark" sends stage: 'preparing' — hand off to the Benchmark
@@ -704,6 +779,11 @@ app.patch('/api/requests/:id/items/:slug', (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
+});
+
+// ─── API: this month's run usage + reuse window (drives the wizard notice) ─
+app.get('/api/usage', (req, res) => {
+  res.json({ ...usageFor(PROJECT, req.identity.userId), reuse_days: reuseWindowDays() });
 });
 
 // ─── API: the signed-in identity (drives "Welcome back, …") ────────────────

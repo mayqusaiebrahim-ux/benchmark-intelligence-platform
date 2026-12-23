@@ -35,6 +35,7 @@ import { makeTelemetry, scrub } from './navigationTelemetry.js';
 import { makeEvidenceStore } from './evidenceCapture.js';
 import { logInfo, logWarn, logError } from '../../../shared/logger.mjs';
 import { isRemoteProvider, readRemoteBrowserConfig } from '../remoteBrowserConfig.js';
+import { detectBlockedPage } from '../../../13_Orchestrator/runtime/pageBlockDetector.js';
 
 export class AgentNavUnavailableError extends Error {
   constructor(msg) { super(msg); this.name = 'AgentNavUnavailableError'; }
@@ -47,8 +48,22 @@ const TARGET_STATUS = {
   BLOCKER: 'unrecoverable_blocker',
   MAX_STEPS: 'max_steps_exceeded',
   MAX_TIME: 'max_time_exceeded',
+  // The site put a bot-protection / human-verification gate in front of the
+  // page. The agent can never get past it (and must not try), so the run
+  // stops at once instead of spending the rest of its AI-call budget.
+  BOT_BLOCKED: 'blocked_bot_protection',
 };
 export { TARGET_STATUS };
+
+/** Is the agent's current page a bot-protection gate? Never throws. */
+async function currentPageBlock(page) {
+  try {
+    const [html, title] = await Promise.all([page.content(), page.title()]);
+    return detectBlockedPage({ url: safeUrl(page), title, html });
+  } catch {
+    return { blocked: false };
+  }
+}
 
 // A deep multi-step journey needs real navigation time. Below this = misconfig.
 const MIN_DEEP_BUDGET_MS = 120 * 1000;
@@ -636,6 +651,13 @@ export async function runAutonomousNavigation({
           return;
         }
 
+        // Bot protection / human verification in front of the page: stop now.
+        const block = await currentPageBlock(page);
+        if (block.blocked) {
+          abortRun(TARGET_STATUS.BOT_BLOCKED, `Blocked by the website's bot protection: ${block.reason}`);
+          return;
+        }
+
         // ── UNIVERSAL STUCK DETECTOR — generic page-state fingerprint. ────
         if (v.fingerprint && v.fingerprint === stuckFingerprint) {
           stuckTicks += 1;
@@ -721,6 +743,8 @@ export async function runAutonomousNavigation({
     const gate = acceptCompletion(finalVerify, execResult && execResult.completed);
     const errMsg = execResult && execResult._error ? String(execResult._error.message || execResult._error) : '';
     const isAbortErr = /\b(abort|aborted|the operation was aborted)\b/i.test(errMsg);
+    // The agent may also end on its own while standing on a block page.
+    const finalBlock = gate.targetReached || weAborted ? { blocked: false } : await currentPageBlock(page);
 
     let status;
     let reason;
@@ -730,6 +754,9 @@ export async function runAutonomousNavigation({
     } else if (stopStatus === TARGET_STATUS.SAFETY) {
       status = TARGET_STATUS.SAFETY;
       reason = stopReason;
+    } else if (finalBlock.blocked) {
+      status = TARGET_STATUS.BOT_BLOCKED;
+      reason = `Blocked by the website's bot protection: ${finalBlock.reason}`;
     } else if (weAborted) {
       // OUR abort (deadline / session ceiling / evidence reserve).
       status = stopStatus || TARGET_STATUS.MAX_TIME;

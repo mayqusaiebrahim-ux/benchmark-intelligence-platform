@@ -144,6 +144,15 @@ export function selectEvidence({ steps, target, intent }) {
   );
 }
 
+/**
+ * True when the chosen evidence documents a navigation that did NOT reach
+ * the feature (selectEvidence path 1b). Exported for tests.
+ */
+export function shouldStopBeforeVision(evidence, env = process.env) {
+  if (/^(1|true|yes)$/i.test(String(env.ANALYSE_UNREACHED_PAGES || ''))) return false;
+  return !!(evidence && evidence.navBlocked);
+}
+
 export const featureVisionStage = new Stage(
   'feature_vision',
   'Screenshot Selection + Vision Analysis',
@@ -177,6 +186,25 @@ export const featureVisionStage = new Stage(
         relevance: evidence.relevance,
         stepStatus: evidence.stepStatus,
       });
+
+      // Navigation stopped short of the feature. The completion gate rejects
+      // such a run anyway (target_reached=false), so paying for Vision +
+      // Reasoning on the "where it stopped" screenshot only buys a report
+      // that is thrown away. Stop here; the screenshot stays on disk (and in
+      // R2 when remote) for audit. ANALYSE_UNREACHED_PAGES=1 restores the
+      // old behaviour.
+      if (shouldStopBeforeVision(evidence)) {
+        if (getStorage().isRemote) {
+          const r = await persistFile(keyForScreenshot(target.requestId, basename(evidence.screenshotPath)), evidence.screenshotPath);
+          if (!r.ok) logError('Feature Vision: could not persist the not-reached screenshot', { error: r.error, ...targetLogFields(target) });
+        }
+        logInfo('Feature Vision skipped: target not reached, no AI analysis bought', {
+          ...targetLogFields(target),
+          targetStatus: evidence.targetStatus,
+          deepestUrl: evidence.deepestUrl,
+        });
+        throw new Error(`TARGET_NOT_REACHED: ${evidence.navBlockReason || `"${target.feature}" was not reached`}`);
+      }
 
       const visionStartedAt = Date.now();
       let result;

@@ -358,6 +358,18 @@ export function setStage(projectRoot, requestId, slug, stage, meta = {}) {
   // true when execution_message was written FOR the user (plain language, no
   // stack, no provider internals) and may therefore be shown in the UI.
   if (meta.user_facing_message !== undefined) item.user_facing_message = !!meta.user_facing_message;
+  // { request_id, completed_at } when this item's section was copied from an
+  // earlier run (reportReuse.js); null clears it when a fresh run starts.
+  if (meta.reused_from !== undefined) {
+    if (meta.reused_from) item.reused_from = meta.reused_from;
+    else delete item.reused_from;
+  }
+  // One timestamp per REAL pipeline start (never for a reuse) — the monthly
+  // per-user run limit (runLimits.js) counts these.
+  if (meta.record_run) {
+    item.run_log = Array.isArray(item.run_log) ? item.run_log : [];
+    item.run_log.push(typeof meta.record_run === 'string' ? meta.record_run : new Date().toISOString());
+  }
   request.status = computeBatchStatus(request);
 
   writeRequests(projectRoot, data);
@@ -533,6 +545,7 @@ export function listCurrentFeatureBenchmarks(projectRoot) {
           user_facing_message: !!i.user_facing_message,
           failed_stage: i.failed_stage || null,
           capture_mode: i.capture_mode || 'auto',
+          reused_from: i.reused_from || null,
         })),
         has_report: hasReport,
         report_path: hasReport ? reportRel : null,

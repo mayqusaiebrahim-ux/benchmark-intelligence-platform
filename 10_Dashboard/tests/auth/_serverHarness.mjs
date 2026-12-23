@@ -30,6 +30,8 @@ const requestsStoreMock = {
   STAGES: ['queued', 'preparing', 'running', 'completed', 'failed', 'feature_vision'],
   BENCHMARK_TYPES: ['Feature Benchmark', 'Complete Journey'],
   SCOPE_OPTIONS: ['UX/UI only', 'End-to-End Journey'],
+  // mirrors the real export (read by lib/reportReuse.js)
+  DEV_ARTIFACT_RE: /\b(sprint\s*\d+|verification|throwaway|debug|evidence test|smoke test|safe to (interrupt|cancel|ignore))\b/i,
   pipelineLockStatus: () => (_locked ? { locked: true, since: '2026-09-01T00:00:00.000Z' } : { locked: false }),
   markInterruptedRuns: () => [],
   tryAcquirePipelineLock: () => (_locked ? { ok: false, reason: 'in-progress', holder: 'x' } : { ok: true }),

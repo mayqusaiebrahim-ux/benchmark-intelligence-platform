@@ -985,7 +985,16 @@ function attachCardClicks() {
 // routes strictly on benchmark_type, and only 'Feature Benchmark' and
 // 'Complete Journey' (backend-only, not offered here) have defined routes.
 function initWizard() {
-  _wizard = { step: 1, benchmark_type: 'Feature Benchmark', feature: null, competitors: [], scope: [], notes: '', capture_mode: 'auto', submitting: false, error: null };
+  _wizard = { step: 1, benchmark_type: 'Feature Benchmark', feature: null, competitors: [], scope: [], notes: '', capture_mode: 'auto', fresh: false, usage: null, submitting: false, error: null };
+}
+
+// This month's run usage + the reuse window, shown on the Review step.
+function loadWizardUsage() {
+  api.get('/api/usage').then(u => {
+    if (!_wizard) return;
+    _wizard.usage = u;
+    if (_wizard.step === 4) renderWizardStep();
+  }).catch(() => {});
 }
 
 async function renderWizard() {
@@ -1129,6 +1138,7 @@ function wizardStep4() {
           </button>`).join('')}
       </div>
     </div>
+    ${wizardReuseFieldHtml()}
     <div class="wiz-field">
       <label class="form-label" for="wiz-notes">Notes (optional)</label>
       <textarea class="form-textarea" id="wiz-notes" oninput="wizardSetNotes(this.value)">${_wizard.notes || ''}</textarea>
@@ -1141,6 +1151,34 @@ window.wizardSetFeature = function(id) { _wizard.feature = id; _wizard.error = n
 window.wizardSetFeatureText = function(v) { _wizard.feature = v; };
 window.wizardSetNotes = function(v) { _wizard.notes = v; };
 window.wizardSetCaptureMode = function(id) { _wizard.capture_mode = id; renderWizardStep(); };
+window.wizardSetFresh = function(v) { _wizard.fresh = !!v; renderWizardStep(); };
+
+// "Reuse a recent report" vs "Run fresh", plus how many runs are left.
+// Manual capture always runs fresh, so the choice is hidden for it.
+function wizardReuseFieldHtml() {
+  const u = _wizard.usage;
+  const days = u && Number.isFinite(u.reuse_days) ? u.reuse_days : 30;
+  const usageLine = u && u.limit !== null && u.limit !== undefined
+    ? `<p class="wiz-usage">${u.remaining} of ${u.limit} benchmark runs left this month. Reused reports are free and don’t count.</p>`
+    : '';
+  if (_wizard.capture_mode !== 'auto' || days <= 0) return usageLine ? `<div class="wiz-field">${usageLine}</div>` : '';
+  const modes = [
+    { fresh: false, label: 'Reuse a recent report', desc: `If a company was already benchmarked for this feature in the last ${days} days, show that report instantly — no new AI run, no cost.` },
+    { fresh: true, label: 'Run fresh', desc: 'Capture every site again, even if a recent report exists. Counts toward your monthly runs.' },
+  ];
+  return `
+    <div class="wiz-field">
+      <div class="form-label">Saved reports</div>
+      <div class="wiz-scope-list">
+        ${modes.map(m => `
+          <button type="button" class="wiz-scope ${!!_wizard.fresh === m.fresh ? 'selected' : ''}" aria-pressed="${!!_wizard.fresh === m.fresh}" onclick="wizardSetFresh(${m.fresh})">
+            <span class="wiz-scope-name">${m.label}</span>
+            <span class="wiz-scope-desc">${m.desc}</span>
+          </button>`).join('')}
+      </div>
+      ${usageLine}
+    </div>`;
+}
 
 const CAPTURE_MODES = [
   { id: 'auto', label: 'Automatically', desc: 'The AI opens each site and navigates to the page on its own. Some airline sites block automated browsers.' },
@@ -1185,6 +1223,7 @@ window.wizardNext = function() {
   if (err) { _wizard.error = err; renderWizardStep(); return; }
   _wizard.error = null;
   _wizard.step += 1;
+  if (_wizard.step === 4) loadWizardUsage();
   renderWizardStep();
 };
 
@@ -1199,18 +1238,21 @@ window.wizardSubmit = async function() {
   _wizard.error = null;
   renderWizardStep();
   try {
+    const fresh = _wizard.capture_mode === 'auto' && !!_wizard.fresh;
     const request = await api.post('/api/requests', {
       benchmark_type: _wizard.benchmark_type,
       feature: _wizard.feature,
       scope: _wizard.scope,
       notes: _wizard.notes,
       competitors: _wizard.competitors,
+      fresh,
     });
     // The product is automated end to end — running is not a separate
     // manual step a user takes later. Start every item immediately (the
     // same PATCH the old manual "Start" button used to require).
-    await Promise.all((request.items || []).map(item =>
-      api.patch(`/api/requests/${request.id}/items/${item.slug}`, { stage: 'preparing', capture_mode: _wizard.capture_mode || 'auto' }).catch(() => {})
+    const started = await Promise.all((request.items || []).map(item =>
+      api.patch(`/api/requests/${request.id}/items/${item.slug}`, { stage: 'preparing', capture_mode: _wizard.capture_mode || 'auto', fresh })
+        .catch(e => ({ error: e.message || 'Could not start this company.', name: item.name }))
     ));
     _requests_cache = null;
     _benchmarks = null;
@@ -1218,8 +1260,19 @@ window.wizardSubmit = async function() {
     _current_benchmarks = null;
     _wizard = null;
     await initSidebar();
-    navigate('activity');
-    showToast('Benchmark started — follow it in Activity.');
+    const failed = started.filter(r => r && r.error);
+    const reused = started.filter(r => r && r.reused).length;
+    const ran = started.length - failed.length - reused;
+    navigate(ran === 0 && reused > 0 && failed.length === 0 ? `feature-report/${request.id}` : 'activity');
+    if (failed.length) {
+      showAlertModal(failed.map(f => `${f.name}: ${f.error}`).join('\n'));
+    } else if (reused && ran) {
+      showToast(`${reused} recent report${reused === 1 ? '' : 's'} reused for free; ${ran} new run${ran === 1 ? '' : 's'} started.`);
+    } else if (reused) {
+      showToast('Recent report reused — no new AI run, no cost.');
+    } else {
+      showToast('Benchmark started — follow it in Activity.');
+    }
   } catch (e) {
     _wizard.submitting = false;
     _wizard.error = e.message || 'Could not create the request.';
@@ -1382,11 +1435,11 @@ window.cancelBatch = async function(requestId) {
 
 // Re-runs a failed benchmark item through the same PATCH the wizard uses to
 // kick off a run — no new backend behaviour.
-window.retryBenchmark = async function(requestId, slug, captureMode) {
+window.retryBenchmark = async function(requestId, slug, captureMode, fresh = false) {
   if (!slug) return;
   const assisted = captureMode === 'assisted';
   try {
-    await api.patch(`/api/requests/${requestId}/items/${slug}`, { stage: 'preparing', capture_mode: assisted ? 'assisted' : 'auto' });
+    await api.patch(`/api/requests/${requestId}/items/${slug}`, { stage: 'preparing', capture_mode: assisted ? 'assisted' : 'auto', fresh: !!fresh });
     _current_benchmarks = null;
     await renderActivity();
     await initSidebar();
@@ -2067,6 +2120,7 @@ async function renderFeatureReport(requestId) {
     <article class="report">
       ${BACK_TO_LIBRARY_LINK}
       ${reportHeroHtml({ company, feature, scope, date, statusInfo })}
+      ${reusedNoticeHtml(requestId, cb?.items || [])}
       ${takeawaysHtml(p.takeaways)}
       ${evidenceHtml}
       ${p.limitations ? `
@@ -2084,6 +2138,28 @@ async function renderFeatureReport(requestId) {
         </details>` : ''}
     </article>`);
 }
+
+// Companies whose section was copied from a recent run (reportReuse.js):
+// say so plainly, show the capture date, and offer a fresh run.
+function reusedNoticeHtml(requestId, items) {
+  const reused = (items || []).filter(i => i.reused_from);
+  if (!reused.length) return '';
+  const lines = reused.map(i =>
+    `<p><strong>${escapeHtml(i.name)}</strong>: copied from the run on ${escapeHtml(fmtDate(i.reused_from.completed_at))}. No new AI run was made, so it cost nothing — the screenshots and findings are from that date.</p>`).join('');
+  const buttons = reused.map(i =>
+    `<button type="button" class="btn btn-ghost" onclick="runFreshFromReport('${escapeHtml(requestId)}','${escapeHtml(i.slug)}')">Run ${escapeHtml(i.name)} fresh</button>`).join('');
+  return `
+    <aside class="report-limits report-reused" role="note">
+      <span class="report-limits-tag">Reused report</span>
+      ${lines}
+      <div class="report-reused-actions">${buttons}</div>
+    </aside>`;
+}
+
+window.runFreshFromReport = async function(requestId, slug) {
+  await retryBenchmark(requestId, slug, 'auto', true);
+  navigate('activity');
+};
 
 function reportHeroHtml({ company, feature, scope, date, statusInfo }) {
   const named = company && company !== '—';

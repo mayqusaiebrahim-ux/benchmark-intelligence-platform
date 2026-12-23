@@ -20,6 +20,10 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test-key';
 process.env.ANTHROPIC_RETRY_BACKOFF_MS = '1,1,1';   // instant retries in tests
+// Pin the provider: the module loads 10_Dashboard/.env at import, and a local
+// REASONING_PROVIDER=openai there would bypass the faked Anthropic SDK.
+// loadEnvFile never overrides variables that are already set.
+process.env.REASONING_PROVIDER = 'anthropic';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const SDK = '@anthropic-ai/sdk';

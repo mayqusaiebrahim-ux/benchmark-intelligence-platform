@@ -13,6 +13,7 @@ import { bestKeywordMatch } from './keywordMatch.js';
 // the agent recognise "am I there yet"; our targetVerifier is the real judge.
 // Keyed by lowercase substring of the requested feature. NOT a route.
 const TARGET_HINT = [
+  [['chat', 'chatbot', 'assistant', 'copilot', 'ai search', 'ai planner'], 'an OPEN conversation panel — a message input box plus a bot greeting or suggested prompts. Click the site\'s own AI / assistant entry (a control labelled AI, Assistant, Ask or Chat; prefer one that names AI or an assistant over a generic Support / Help menu), close any consent banner covering it, click through an intro card such as "Start chat" if one appears, then STOP once the panel is open. Do NOT type personal data or send any message'],
   [['passenger', 'traveller', 'traveler', 'guest details', 'contact details'], 'a form asking for a person\'s details (first name, last name, title, date of birth, contact info)'],
   [['payment', 'billing', 'pay '], 'a page showing payment methods / card & billing fields / an order total — REACH it, do NOT enter card details or submit payment'],
   [['checkout'], 'the checkout page (order summary, delivery/billing, a place-order area) — REACH it, do NOT place the order'],
