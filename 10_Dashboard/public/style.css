@@ -583,6 +583,10 @@ h4 { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 6px
 }
 
 #lightbox img { max-width: 95vw; max-height: 90vh; border-radius: var(--radius); }
+#lightbox.tall { display: block; overflow-y: auto; }
+#lightbox.tall img { display: block; max-height: none; width: min(95vw, 1265px); margin: 24px auto; }
+#lightbox.tall #lightbox-close { position: fixed; }
+#lightbox.tall #lightbox-caption { display: none; }
 #lightbox-caption { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); color: var(--text-2); font-size: 12px; text-align: center; }
 #lightbox-close { position: absolute; top: 16px; right: 16px; color: var(--text); font-size: 24px; cursor: pointer; background: var(--surface); width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
 
@@ -1757,6 +1761,7 @@ a.ev-omnibox:hover { color: var(--accent); }
 
 /* Recommendations */
 .report-recs { margin: 0 0 34px; }
+.rec-tags { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
 .rec-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .rec { display: flex; gap: 15px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
 .rec-num { font-size: 15px; font-weight: 730; color: var(--text-3); font-variant-numeric: tabular-nums; flex-shrink: 0; letter-spacing: -0.02em; }

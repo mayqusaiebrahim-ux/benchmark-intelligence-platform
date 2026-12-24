@@ -16,13 +16,14 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { existsSync, readFileSync } from 'fs';
 import { FEATURE_REPORT_SCHEMA, FEATURE_REPORT_EVIDENCE_SOURCES } from '../../../12_Provider_Layer/capabilities/reasoning/featureReportSchema.js';
 import { logInfo, logError } from '../../../shared/logger.mjs';
 import { runOpenAIFeatureReasoning } from '../../../11_Benchmark_Engine/modules/analysis/openaiFeatureReasoning.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const MODEL = 'claude-opus-5';
-const MAX_TOKENS = 4000; // one concise report, not an 11-deliverable document
+const MAX_TOKENS = 8000; // one report for one page, not an 11-deliverable document
 
 // ─── Transient-failure retry policy (V1) ──────────────────────────────────
 // Anthropic returns overloaded_error / 5xx under load. By the time reasoning
@@ -115,6 +116,9 @@ try {
 function buildPrompt({ prompt, company, feature, target, previousOutput }) {
   const { url, title, visionFindings, featureStepId, featureStepFound, selectedStep, evidence, navBlocked, navBlockReason, interactionsPerformed, goalTargetStatus, capturedBy } = previousOutput || {};
   const didInteract = Array.isArray(interactionsPerformed) && interactionsPerformed.length > 0;
+  // The capture step saves <shot>.part1.png only for a full-page capture.
+  const fullPage = !!(evidence?.screenshotPath && existsSync(`${evidence.screenshotPath}.part1.png`));
+  const captured = fullPage ? 'the full page (top to bottom, up to a height limit)' : 'one viewport';
   const lines = ['## Feature Benchmark Context', ''];
   lines.push(`THE PRODUCT UNDER ANALYSIS IS: ${company || '(unknown)'}`);
   lines.push(`Its official website domain: ${target?.benchmark_target_url || url || '(unknown)'}`);
@@ -127,7 +131,7 @@ function buildPrompt({ prompt, company, feature, target, previousOutput }) {
   if (featureStepFound === true) {
     lines.push(`Navigation reached and verified the requested "${feature}" surface, and the screenshot is of that surface.`);
     lines.push('Set feature_found to true and evidence_source to OBSERVED unless the screenshot shows a different company,');
-    lines.push('an error page, or a blocking overlay. The single-viewport capture is a limitation — record it in');
+    lines.push(`an error page, or a blocking overlay. The single-${fullPage ? 'capture' : 'viewport'} capture is a limitation — record it in`);
     lines.push('evidence_limitations; it is NOT a reason to set feature_found to false.');
   }
   if (evidence) lines.push(`Evidence type: ${evidence.evidenceType} (relevance: ${evidence.relevance})`);
@@ -140,7 +144,9 @@ function buildPrompt({ prompt, company, feature, target, previousOutput }) {
   if (title) lines.push(`Page title: ${title}`);
   lines.push('');
   lines.push('CAPTURE CONDITIONS (this is the ENTIRE evidence base for the report):');
-  lines.push('- Exactly ONE screenshot of ONE viewport was captured (typically the initial above-the-fold view). Nothing below the fold was seen.');
+  lines.push(fullPage
+    ? '- ONE full-page capture, top to bottom (up to a height limit), after closing covering popups. Content below the first screen WAS seen; describe it.'
+    : '- Exactly ONE screenshot of ONE viewport was captured (typically the initial above-the-fold view). Nothing below the fold was seen.');
   if (capturedBy === 'analyst') {
     lines.push('- To REACH this page, a human analyst navigated the live website manually in a real browser (any form data entered was dummy test data, nothing was submitted or paid) and pressed Capture on this exact page.');
     lines.push('- The screenshot is that SINGLE captured page state. You do not know which clicks the analyst made — describe only what the captured state shows.');
@@ -158,20 +164,34 @@ function buildPrompt({ prompt, company, feature, target, previousOutput }) {
   lines.push('EVIDENCE DISCIPLINE — every sentence in the report must fall into one of:');
   lines.push('- OBSERVED: directly visible in the captured screenshot / present in Vision findings. Factual claims may ONLY come from here.');
   lines.push('- INFERRED: a reasonable interpretation that is NOT proven. Allowed only when genuinely useful, and must be explicitly worded as inference ("this likely…", "this suggests…"). An inference must never be restated later as a fact.');
-  lines.push('- NOT OBSERVED: you could not tell from this evidence. Do not claim a global absence. Scope every absence to the capture, e.g. "No booking widget is visible in the captured viewport" — NOT "the homepage has no booking widget"; "X was not visible in the captured evidence" — NOT "the airline does not offer X".');
+  lines.push('- NOT OBSERVED: you could not tell from this evidence. Do not claim a global absence. Scope every absence to the capture, e.g. "No booking widget is visible in the captured evidence" — NOT "the homepage has no booking widget"; "X was not visible in the captured evidence" — NOT "the airline does not offer X".');
   lines.push('');
   lines.push('You MAY make UX judgments, but each must be grounded in an OBSERVED fact (state the observation, then the interpretation). Example: Observed — "a cookie-consent dialog covers much of the viewport"; Interpretation — "this adds friction at entry". That is valid. "The user arrived via paid search" is NOT valid — no metadata proves it.');
   lines.push('');
-  lines.push('STRUCTURE the report (markdown, concise — do NOT pad it) with these sections in order:');
-  lines.push('1. **What was observed** — plain description of what is visible.');
-  lines.push('2. **Evidence** — one line noting this is a single captured viewport of `' + (url || 'the page') + '` (the screenshot itself is shown in the UI, do not describe it as missing).');
-  lines.push('3. **UX/UI strengths** — grounded positives.');
-  lines.push('4. **UX/UI friction points** — grounded frictions.');
-  lines.push('5. **Benchmark assessment** — how this entry experience compares to a strong industry standard, grounded in what was seen.');
-  lines.push('6. **Recommendations** — actionable, tied to observed frictions.');
-  lines.push('7. **Evidence limitations** — explicitly state the analysis is based on one viewport, one state, no interactions, and note any overlay (e.g. cookie banner) that blocked part of the view. Do not hide limitations.');
+  lines.push('DEPTH — the reader is a senior UX designer. Generic advice is worthless to them.');
+  lines.push('- The screenshot images are attached. Look at them directly; the Vision findings are only an index.');
+  lines.push('- Every strength, friction and recommendation must name a specific element of THIS page (quote its visible label or text, and say where it sits). If a sentence would be equally true of most websites, delete it.');
+  lines.push('- Look at: visual hierarchy, the primary task and what competes with it, content order down the page, grouping and spacing, consistency between components, CTA wording, form inputs and defaults, trust signals, urgency or promotional patterns, readability and contrast, language/currency cues, and any AI feature.');
+  lines.push('- Judge against widely accepted UX principles and name the principle. Do not claim facts about other companies or products.');
+  lines.push('- Never report pixel values, contrast ratios or other measurements you cannot take from an image.');
   lines.push('');
-  lines.push('Write ONE concise benchmark report for THIS company only. If the feature was not directly observed, say so honestly, set feature_found to false and evidence_source appropriately (e.g. NOT FOUND) — do not invent content. Also fill evidence_limitations with a one-sentence summary of the capture constraints.');
+  lines.push('STRUCTURE the report in markdown, each section under a "## " heading with exactly these titles, in this order:');
+  lines.push('## What was observed — two or three sentences: what kind of page it is and the main task it pushes.');
+  lines.push('## Evidence — one line noting this is a single capture of ' + captured + ' of `' + (url || 'the page') + '` (the screenshot itself is shown in the UI, do not describe it as missing).');
+  lines.push('## Page walkthrough — every visible section of the page from top to bottom. One "### " sub-heading per section, each with: what it contains, what works, what gets in the way.');
+  lines.push('## UX/UI strengths — 3 to 6 bullets, each "- **short title** — explanation naming the element".');
+  lines.push('## UX/UI friction points — 3 to 8 bullets, most severe first, each "- **short title** — Severity: High, Medium or Low. What happens to the user and why".');
+  lines.push('## Benchmark assessment — a markdown table with columns | Area | Rating | Why |, rating exactly Strong, Moderate or Weak, for: Visual hierarchy, Primary task, Content order, Navigation, Consistency, Trust, Readability.');
+  lines.push('## Recommendations — 3 to 7 items, highest priority first. Each item is a numbered line with a bold title, followed by three indented lines with no bullet characters:');
+  lines.push('1. **Action as a short title**');
+  lines.push('   Priority: High, Medium or Low. Effort: Small, Medium or Large.');
+  lines.push('   Why: the user problem it solves and the concrete change to make.');
+  lines.push('   Evidence: the element on the page that shows the problem.');
+  lines.push('## Evidence limitations — explicitly state the analysis is based on a capture of ' + captured + ', one state, no interactions with the page, and note any overlay (e.g. cookie banner) that blocked part of the view. Do not hide limitations.');
+  lines.push('');
+  lines.push('If the requested surface was not reached, keep the report short: skip the walkthrough, assessment and recommendations rather than filling them.');
+  lines.push('');
+  lines.push('Write ONE benchmark report for THIS company only. If the feature was not directly observed, say so honestly, set feature_found to false and evidence_source appropriately (e.g. NOT FOUND) — do not invent content. Also fill evidence_limitations with a one-sentence summary of the capture constraints.');
   lines.push('', '---', '');
   return `${lines.join('\n')}${prompt}`;
 }
@@ -191,14 +211,24 @@ export async function runFeatureReasoning({ prompt, company, feature, target, pr
   }
 
   const augmentedPrompt = buildPrompt({ prompt, company, feature, target, previousOutput });
+  const images = readCaptureImages(previousOutput?.evidence?.screenshotPath);
 
   if (providerName === 'openai') {
-    return runOpenAIFeatureReasoning({ augmentedPrompt });
+    return runOpenAIFeatureReasoning({ augmentedPrompt, images });
   }
-  return runFeatureReasoningAnthropic({ augmentedPrompt });
+  return runFeatureReasoningAnthropic({ augmentedPrompt, images });
 }
 
-async function runFeatureReasoningAnthropic({ augmentedPrompt }) {
+/** The captured page as base64 PNGs: its full-page slices if any, else the screenshot. */
+function readCaptureImages(screenshotPath) {
+  if (!screenshotPath) return [];
+  const parts = [];
+  while (existsSync(`${screenshotPath}.part${parts.length + 1}.png`)) parts.push(`${screenshotPath}.part${parts.length + 1}.png`);
+  const paths = parts.length ? parts : [screenshotPath].filter(existsSync);
+  return paths.map((p) => readFileSync(p).toString('base64'));
+}
+
+async function runFeatureReasoningAnthropic({ augmentedPrompt, images = [] }) {
   if (!process.env.ANTHROPIC_API_KEY) {
     return { status: 'failed', error: 'ANTHROPIC_API_KEY is not set. Add it to 10_Dashboard/.env or the environment.' };
   }
@@ -214,7 +244,15 @@ async function runFeatureReasoningAnthropic({ augmentedPrompt }) {
       client.messages.stream({
         model: MODEL,
         max_tokens: MAX_TOKENS,
-        messages: [{ role: 'user', content: augmentedPrompt }],
+        messages: [{
+          role: 'user',
+          content: images.length
+            ? [
+                ...images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } })),
+                { type: 'text', text: augmentedPrompt },
+              ]
+            : augmentedPrompt,
+        }],
         output_config: { format: { type: 'json_schema', schema: FEATURE_REPORT_SCHEMA } },
       }).finalMessage()
     );

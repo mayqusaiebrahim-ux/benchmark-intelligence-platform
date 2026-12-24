@@ -63,7 +63,7 @@ You must NOT state or infer any of the following — none of it is visible in a
 screenshot:
 - how the user got here: traffic source, paid search, a "Google ad", a campaign,
   the referrer, or the previous page
-- anything below the fold or outside the captured viewport
+- anything that is not in the attached image(s)
 - the result of any interaction that was not performed (menus not opened, forms
   not submitted, hovers, scrolls)
 - personalization or logged-in state unless a name/account/tailored content is

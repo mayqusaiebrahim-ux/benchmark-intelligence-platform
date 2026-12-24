@@ -1869,10 +1869,13 @@ function parseReport(md, { company, feature }) {
   recommendations = recommendations.map(p => {
     const whyM = p.detail.match(/(?:why|because)[:\s-]+([\s\S]*?)(?=(?:evidence|observed)[:\s-]|$)/i);
     const evM = p.detail.match(/(?:evidence|observed)[:\s-]+([\s\S]*)$/i);
+    const level = (label, values) => (p.detail.match(new RegExp(`${label}\\W{0,4}(${values})\\b`, 'i')) || [])[1] || '';
     return {
       title: p.heading,
-      why: whyM ? whyM[1].trim() : (whyM || evM ? '' : p.detail),
-      evidence: evM ? evM[1].trim() : '',
+      why: whyM ? whyM[1].replace(/\*\*/g, '').trim() : (whyM || evM ? '' : p.detail),
+      evidence: evM ? evM[1].replace(/\*\*/g, '').trim() : '',
+      priority: level('priority', 'high|medium|low'),
+      effort: level('effort', 'small|medium|large'),
     };
   });
 
@@ -1946,7 +1949,7 @@ function evidenceBlockHtml({ evidence, company, feature, meta }) {
           ${fullUrl ? `<a class="ev-omnibox" href="${escapeAttr(fullUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeAttr(fullUrl)}">${escapeHtml(shortUrl)}</a>` : '<span class="ev-omnibox"></span>'}
         </div>
         <button type="button" class="ev-shot" aria-label="Enlarge captured screenshot"
-          onclick="openLightbox('${escapeAttr(shot.url)}', ${JSON.stringify(enlargeName)})">
+          onclick="openLightbox('${escapeAttr(shot.url)}', ${escapeAttr(JSON.stringify(enlargeName))})">
           <img src="${escapeAttr(shot.url)}" alt="${escapeAttr(alt)}" loading="lazy">
         </button>
       </figure>`;
@@ -2026,8 +2029,9 @@ function recommendationsHtml(recs) {
             <span class="rec-num">${String(i + 1).padStart(2, '0')}</span>
             <div class="rec-body">
               <h3 class="rec-title">${escapeHtml(clampText(r.title, 110))}</h3>
-              ${r.why ? `<p class="rec-why"><span class="rec-k">Why</span> ${escapeHtml(clampText(r.why, 220))}</p>` : ''}
-              ${r.evidence ? `<p class="rec-ev"><span class="rec-k">Evidence</span> ${escapeHtml(clampText(r.evidence, 200))}</p>` : ''}
+              ${r.priority || r.effort ? `<p class="rec-tags">${r.priority ? `<span class="assess-chip assess-${{ high: 'low', medium: 'mid', low: 'good' }[r.priority.toLowerCase()]}">${escapeHtml(r.priority)} priority</span>` : ''}${r.effort ? `<span class="assess-chip">${escapeHtml(r.effort)} effort</span>` : ''}</p>` : ''}
+              ${r.why ? `<p class="rec-why"><span class="rec-k">Why</span> ${escapeHtml(clampText(r.why, 360))}</p>` : ''}
+              ${r.evidence ? `<p class="rec-ev"><span class="rec-k">Evidence</span> ${escapeHtml(clampText(r.evidence, 260))}</p>` : ''}
             </div>
           </li>`).join('')}
       </ol>
@@ -3378,6 +3382,11 @@ window.openLightbox = function(url, name) {
     <img src="${url}" alt="${name}"/>
     <div id="lightbox-caption">${name}</div>`;
   lb.addEventListener('click', e => { if (e.target === lb) lb.remove(); });
+  // A full-page capture is scrolled at readable width, not squeezed into the window.
+  const img = lb.querySelector('img');
+  img.addEventListener('load', () => {
+    if (img.naturalHeight > img.naturalWidth * 1.5) lb.classList.add('tall');
+  });
   document.body.appendChild(lb);
 };
 

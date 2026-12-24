@@ -47,7 +47,7 @@ export function resolveFeatureReasoningModel() {
  *   construction stays single-sourced in FeatureReasoningProvider.js so both
  *   providers see identical instructions.
  */
-export async function runOpenAIFeatureReasoning({ augmentedPrompt }) {
+export async function runOpenAIFeatureReasoning({ augmentedPrompt, images = [] }) {
   if (!process.env.OPENAI_API_KEY) {
     return { status: 'failed', error: 'OPENAI_API_KEY is not set. Add it to 11_Benchmark_Engine/.env or the environment.' };
   }
@@ -67,13 +67,22 @@ export async function runOpenAIFeatureReasoning({ augmentedPrompt }) {
     const client = new OpenAI({ maxRetries: 0 });
     const response = await client.responses.create({
       model,
-      input: augmentedPrompt,
+      input: images.length
+        ? [{
+            role: 'user',
+            content: [
+              { type: 'input_text', text: augmentedPrompt },
+              ...images.map((data) => ({ type: 'input_image', image_url: `data:image/png;base64,${data}`, detail: 'high' })),
+            ],
+          }]
+        : augmentedPrompt,
       text: { format: { type: 'json_schema', name: 'feature_report', schema: FEATURE_REPORT_SCHEMA, strict: true } },
     });
     logInfo('OpenAI reasoning request finished', {
       stage: 'feature_reasoning', model, modelSource,
       requestId: response._request_id || null, responseId: response.id || null,
       durationMs: Date.now() - startedAt,
+      images: images.length, inputTokens: response.usage?.input_tokens ?? null, outputTokens: response.usage?.output_tokens ?? null,
     });
 
     const raw = response.output_text;
