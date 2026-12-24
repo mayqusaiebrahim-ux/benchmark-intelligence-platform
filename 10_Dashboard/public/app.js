@@ -813,7 +813,9 @@ function lazyThumb(requestId) {
 function cbRowHtml(b) {
   const st = cbStatus(b.status);
   const running = b.status === 'in_progress';
-  const href = (b.has_report && b.status === 'complete')
+  // A comparison where one company failed still has the others' findings.
+  const partial = b.status === 'failed' && (b.items || []).length > 1 && b.items.some(i => i.stage === 'completed');
+  const href = (b.has_report && (b.status === 'complete' || partial))
     ? `#feature-report/${encodeURIComponent(b.request_id)}`
     : '#activity';
   const metaBits = [(b.scope || []).join(', '), fmtDate(b.date)].filter(Boolean).join('  ·  ');

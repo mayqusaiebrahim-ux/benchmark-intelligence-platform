@@ -50,6 +50,9 @@ export function capacityFailureMessage(message) {
   if (/credit balance is too low|insufficient (credit|funds|balance)|billing|quota (exceeded|exhausted)|\binsufficient_quota\b/i.test(m)) {
     return 'Benchmark runs are paused: the AI provider account is out of credit. Nothing is wrong with the website — add credit and run this again.';
   }
+  if (/browserbase[\s\S]*(\b429\b|rate limit|too many requests)/i.test(m)) {
+    return 'The remote browser service allows only a few new sessions per minute, and this run hit that limit. Wait a minute and retry.';
+  }
   if (/\b429\b|rate limit|too many requests/i.test(m)) {
     return 'The AI provider is rate-limiting this account right now. Wait a few minutes and run this again.';
   }

@@ -271,6 +271,23 @@ export async function launchRemote(label, { connect = (url, opts) => chromium.co
   };
 }
 
+/**
+ * Session creation that waits out Browserbase's per-minute burst limit (429).
+ * A multi-company run opens more sessions in one minute than the limit allows.
+ * Every other response is returned as it came.
+ */
+export async function fetchWithBurstRetry(url, init, { fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), attempts = 4 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const resp = await fetchImpl(url, init);
+    if (resp.status !== 429 || attempt >= attempts) return resp;
+    const body = await resp.clone().text().catch(() => '');
+    const seconds = Number(body.match(/try again in (\d+) second/i)?.[1]) || 20;
+    const waitMs = (Math.min(seconds, 60) + 2) * 1000;
+    logInfo('browser_session_rate_limited', { provider: 'browserbase', attempt, waitMs });
+    await sleep(waitMs);
+  }
+}
+
 async function launchBrowserbase(label) {
   logInfo('browser_provider', { provider: 'browserbase', label });
 
@@ -290,7 +307,7 @@ async function launchBrowserbase(label) {
 
   let sessionId, connectUrl;
   try {
-    const resp = await fetch(BROWSERBASE_SESSIONS_URL, {
+    const resp = await fetchWithBurstRetry(BROWSERBASE_SESSIONS_URL, {
       method: 'POST',
       headers: { 'X-BB-API-Key': apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(projectId ? { projectId } : {}),
