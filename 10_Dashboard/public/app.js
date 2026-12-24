@@ -1824,7 +1824,7 @@ function parseAssessment(body) {
     for (const l of tableRows.slice(1)) {
       if (/^\s*\|[\s:|-]+\|\s*$/.test(l)) continue;
       const cells = l.split('|').map(c => c.trim()).filter((_, i, a) => i > 0 && i < a.length - 1);
-      if (cells.length >= 2 && cells[0] && cells[1]) rows.push({ label: cells[0].replace(/\*\*/g, ''), rating: cells[1].replace(/\*\*/g, '') });
+      if (cells.length >= 2 && cells[0] && cells[1]) rows.push({ label: cells[0].replace(/\*\*/g, ''), rating: cells[1].replace(/\*\*/g, ''), why: (cells[2] || '').replace(/\*\*/g, '') });
     }
   }
   if (!rows.length) {
@@ -2043,6 +2043,122 @@ function escapeHtml(s) {
 }
 function escapeAttr(s) { return escapeHtml(s); }
 
+// ─── Comparison (two or more companies in one request) ──────────────────────
+// Built only from what each company's own section already says: no extra model
+// call, no cost, and no judgement that isn't in a report.
+function splitCompanyReports(md) {
+  return String(md || '').replace(/\r\n/g, '\n')
+    .split(/\n(?=## [^\n]+\n\s*<!--\s*benchmark-target:)/)
+    .filter(chunk => /<!--\s*benchmark-target:/.test(chunk))
+    .map(chunk => ({
+      name: (chunk.match(/company=([^|]+?)\s*\|/) || [])[1] || (chunk.match(/^## (.+)$/m) || [])[1] || '—',
+      slug: (chunk.match(/slug=([a-z0-9_-]+)/i) || [])[1] || '',
+      md: chunk.replace(/\n-{3,}\s*$/, ''),
+    }));
+}
+
+const RATING_SCORE = { good: 3, mid: 2, low: 1 };
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
+const ratingTone = rating => RATING_TONE[String(rating).toLowerCase().trim()] || 'mid';
+const byPriority = recs => [...recs].sort((a, b) =>
+  (PRIORITY_ORDER[(a.priority || '').toLowerCase()] ?? 1) - (PRIORITY_ORDER[(b.priority || '').toLowerCase()] ?? 1));
+
+function comparisonTableHtml(sites) {
+  const areas = [];
+  for (const s of sites) for (const row of s.parsed.assessment || []) {
+    if (!areas.some(a => a.toLowerCase() === row.label.toLowerCase())) areas.push(row.label);
+  }
+  if (!areas.length) return '';
+  const body = areas.map(area => {
+    const cells = sites.map(s => (s.parsed.assessment || []).find(r => r.label.toLowerCase() === area.toLowerCase()));
+    const scores = cells.filter(Boolean).map(r => RATING_SCORE[ratingTone(r.rating)]);
+    const best = Math.max(...scores);
+    const differs = scores.some(n => n !== best);
+    return `<tr><th scope="row">${escapeHtml(area)}</th>${cells.map(r => r ? `
+      <td class="${differs && RATING_SCORE[ratingTone(r.rating)] === best ? 'cmp-best' : ''}">
+        <span class="assess-chip assess-${ratingTone(r.rating)}">${escapeHtml(r.rating)}</span>
+        ${r.why ? `<p>${escapeHtml(r.why)}</p>` : ''}
+      </td>` : '<td><p>Not rated</p></td>').join('')}</tr>`;
+  }).join('');
+  return `
+    <section class="report-assess" aria-label="Side by side">
+      <div class="report-sec-head"><h2>Side by side</h2><span class="report-sec-note">Outlined cells lead that area</span></div>
+      <div class="cmp-scroll">
+        <table class="cmp-table">
+          <thead><tr><th scope="col">Area</th>${sites.map(s => `<th scope="col">${escapeHtml(s.name)}</th>`).join('')}</tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </section>`;
+}
+
+function comparisonCardsHtml(sites, title, cls, pick) {
+  return `
+    <section aria-label="${title}" class="cmp-block">
+      <div class="report-sec-head"><h2>${title}</h2></div>
+      <div class="cmp-cards">
+        ${sites.map(s => {
+          const points = pick(s.parsed);
+          return `<div class="report-col ${cls}">
+            <h3 class="report-col-title">${escapeHtml(s.name)}</h3>
+            ${points.length ? `<ul class="pt-list">${points.map(p => `<li class="pt"><div class="pt-head">${escapeHtml(p.heading)}</div>${p.detail ? `<p class="pt-detail">${escapeHtml(clampText(p.detail, 220))}</p>` : ''}</li>`).join('')}</ul>` : '<p class="pt-detail">Nothing listed in this report.</p>'}
+          </div>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function comparisonShotsHtml(sites, shots, feature) {
+  if (!shots.length) return '';
+  return `
+    <section aria-label="Screenshots" class="cmp-block">
+      <div class="report-sec-head"><h2>Screens</h2><span class="report-sec-note">Click one to see the full page</span></div>
+      <div class="cmp-cards">
+        ${sites.map(s => {
+          const shot = shots.find(x => x.filename.startsWith(`${s.slug}__`));
+          return `<figure class="cmp-shot">
+            <figcaption>${escapeHtml(s.name)}</figcaption>
+            ${shot ? `<button type="button" aria-label="Enlarge the ${escapeAttr(s.name)} screenshot" onclick="openLightbox('${escapeAttr(shot.url)}', ${escapeAttr(JSON.stringify(`${s.name} — ${feature}`))})">
+              <img src="${escapeAttr(shot.url)}" alt="${escapeAttr(`${s.name} — ${feature}`)}" loading="lazy">
+            </button>` : '<p class="pt-detail">No screenshot saved for this one.</p>'}
+          </figure>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+function comparisonHtml({ md, feature, evidence, requested }) {
+  const sites = splitCompanyReports(md).map(c => ({ ...c, parsed: parseReport(c.md, { company: c.name, feature }) }));
+  const missing = (requested || []).filter(name => !sites.some(s => s.name.toLowerCase() === name.toLowerCase()));
+  const unrated = sites.filter(s => !s.parsed.assessment).map(s => s.name);
+  const shots = (evidence && evidence.screenshots) || [];
+  const note = (tag, text) => `<aside class="report-limits" role="note"><span class="report-limits-tag">${tag}</span><p>${escapeHtml(text)}</p></aside>`;
+
+  return `
+    ${missing.length ? note('Not included', `${missing.join(', ')}: no report was produced.`) : ''}
+    ${unrated.length ? note('No ratings', `${unrated.join(', ')}: this report has no ratings table. Run it fresh to include it in the table.`) : ''}
+    ${comparisonShotsHtml(sites, shots, feature)}
+    ${comparisonTableHtml(sites)}
+    ${comparisonCardsHtml(sites, 'Worth taking from each', 'col-strength', p => p.strengths.slice(0, 3))}
+    ${comparisonCardsHtml(sites, 'Fix first on each', 'col-friction', p => byPriority(p.recommendations).slice(0, 3).map(r => ({ heading: r.title, detail: r.why })))}
+    <div class="report-sec-head"><h2>Each company in detail</h2></div>
+    ${sites.map(s => {
+      const own = shots.filter(shot => shot.filename.startsWith(`${s.slug}__`));
+      const p = s.parsed;
+      return `
+        <details class="report-full">
+          <summary><span class="report-full-label">${escapeHtml(s.name)}</span><span class="report-full-hint">screenshot, findings and full analysis</span></summary>
+          <div class="report-full-body">
+            ${evidenceBlockHtml({ evidence: { screenshots: own }, company: s.name, feature, meta: p.meta })}
+            ${p.limitations ? note('Evidence limitations', p.limitations) : ''}
+            ${p.strengths.length || p.frictions.length ? `<section class="report-split">${pointColumnHtml('UX/UI strengths', p.strengths, 'col-strength')}${pointColumnHtml('Friction points', p.frictions, 'col-friction')}</section>` : ''}
+            ${recommendationsHtml(p.recommendations)}
+            ${enhanceReportHtml(marked.parse(s.md), { company: s.name, feature })}
+          </div>
+        </details>`;
+    }).join('')}`;
+}
+
 async function renderFeatureReport(requestId) {
   setTitle('Report');
   setContent(`<div class="loading-state"><div class="spinner"></div><div>Loading…</div></div>`);
@@ -2080,10 +2196,12 @@ async function renderFeatureReport(requestId) {
   let parsed = null;
   let fullHtml = '';
   let reportMeta = { capturedUrl: null, capturedAt: null, featureFound: false };
+  let reportMd = '';
   let notReady = !reportPath;
   if (reportPath) {
     try {
       const r = await api.get(`/api/markdown?path=${encodeURIComponent(reportPath)}`);
+      reportMd = r.content;
       reportMeta = parseReportMeta(r.content);
       parsed = parseReport(r.content, { company, feature });
       fullHtml = enhanceReportHtml(marked.parse(r.content), { company, feature });
@@ -2109,6 +2227,17 @@ async function renderFeatureReport(requestId) {
           <h3>${reportPath ? 'Report file is unavailable' : 'Report is still being generated'}</h3>
           <p>${reportPath ? 'The analysis exists but could not be loaded right now.' : 'Follow the run in Activity — the report opens here when it finishes.'}</p>
         </div>
+      </article>`);
+    return;
+  }
+
+  if (splitCompanyReports(reportMd).length > 1) {
+    setContent(`
+      <article class="report report-compare">
+        ${BACK_TO_LIBRARY_LINK}
+        ${reportHeroHtml({ company, feature, scope, date, statusInfo })}
+        ${reusedNoticeHtml(requestId, cb?.items || [])}
+        ${comparisonHtml({ md: reportMd, feature, evidence, requested: cb?.companies })}
       </article>`);
     return;
   }

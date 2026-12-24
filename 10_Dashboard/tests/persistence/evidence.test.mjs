@@ -21,7 +21,7 @@ test('F: evidence screenshot + vision json + nav manifest are persisted and lazi
 
   // all three evidence objects are in storage, keyed by requestId
   assert.deepEqual(Object.keys(out.evidenceKeys).sort(), ['manifest', 'screenshot', 'vision']);
-  assert.equal(out.evidenceKeys.screenshot, keyForScreenshot('req_evi', 'shot.png'));
+  assert.equal(out.evidenceKeys.screenshot, keyForScreenshot('req_evi', 'qatar_airways__shot.png'));
   assert.equal(out.evidenceKeys.vision, keyForScreenshot('req_evi', 'vision.json'));
   assert.equal(out.evidenceKeys.manifest, keyForNavArtifact('req_evi', 'run_manifest.json'));
   assert.ok(await storage.getBytes(out.evidenceKeys.screenshot));
@@ -34,7 +34,7 @@ test('F: evidence screenshot + vision json + nav manifest are persisted and lazi
 
   // the evidence endpoint's resolver restores it on demand (never lists the bucket)
   const cacheDir = mkdtempSync(join(tmpdir(), 'evcache-'));
-  const found = await resolveEvidenceLocalPath({ requestId: 'req_evi', filename: 'shot.png', cacheDir });
+  const found = await resolveEvidenceLocalPath({ requestId: 'req_evi', filename: 'qatar_airways__shot.png', cacheDir });
   assert.ok(found, 'screenshot restored from storage');
   assert.equal(found.source, 'r2');
   assert.ok(existsSync(found.path));

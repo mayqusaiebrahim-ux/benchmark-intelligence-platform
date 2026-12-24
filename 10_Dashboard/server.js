@@ -340,7 +340,10 @@ app.get('/api/evidence/:requestId', async (req, res) => {
   // 3 — local Navigation Runner output (STORAGE_PROVIDER=local). Keyed by the
   //     owned request's company slug, newest run.
   if (names.size === 0) {
-    for (const s of localNavRunShots(ownedRec.items?.[0]?.slug)) names.add(s.filename);
+    const items = ownedRec.items || [];
+    for (const item of items) {
+      for (const s of localNavRunShots(item.slug)) names.add(items.length > 1 ? `${item.slug}__${s.filename}` : s.filename);
+    }
   }
 
   const isImage = (n) => /\.(png|jpe?g|webp)$/i.test(n);
@@ -373,7 +376,9 @@ app.get('/api/evidence/:requestId/:filename', async (req, res) => {
     });
     if (found) return res.sendFile(found.path);
     // local Navigation Runner fallback (STORAGE_PROVIDER=local)
-    const navHit = localNavRunShots(ownedRec.items?.[0]?.slug).find((s) => s.filename === filename);
+    const [prefix, rest] = filename.includes('__') ? filename.split('__') : [null, filename];
+    const owner = prefix ? (ownedRec.items || []).find((i) => i.slug === prefix) : ownedRec.items?.[0];
+    const navHit = localNavRunShots(owner?.slug).find((s) => s.filename === rest);
     if (navHit) return res.sendFile(navHit.absPath);
     return res.status(404).json({ error: 'evidence not found' });
   } catch (err) {

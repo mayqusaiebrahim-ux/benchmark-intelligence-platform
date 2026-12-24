@@ -153,6 +153,12 @@ export function shouldStopBeforeVision(evidence, env = process.env) {
   return !!(evidence && evidence.navBlocked);
 }
 
+// Every company's capture is called 01_step_01_entry.png, and one request holds
+// several companies — the slug keeps them from overwriting each other.
+function evidenceFileName(target, screenshotPath) {
+  return `${target.slug}__${basename(screenshotPath)}`;
+}
+
 export const featureVisionStage = new Stage(
   'feature_vision',
   'Screenshot Selection + Vision Analysis',
@@ -195,7 +201,7 @@ export const featureVisionStage = new Stage(
       // old behaviour.
       if (shouldStopBeforeVision(evidence)) {
         if (getStorage().isRemote) {
-          const r = await persistFile(keyForScreenshot(target.requestId, basename(evidence.screenshotPath)), evidence.screenshotPath);
+          const r = await persistFile(keyForScreenshot(target.requestId, evidenceFileName(target, evidence.screenshotPath)), evidence.screenshotPath);
           if (!r.ok) logError('Feature Vision: could not persist the not-reached screenshot', { error: r.error, ...targetLogFields(target) });
         }
         logInfo('Feature Vision skipped: target not reached, no AI analysis bought', {
@@ -236,7 +242,7 @@ export const featureVisionStage = new Stage(
       if (storage.isRemote) {
         const rid = target.requestId;
         const uploads = [
-          ['screenshot', keyForScreenshot(rid, basename(evidence.screenshotPath)), evidence.screenshotPath],
+          ['screenshot', keyForScreenshot(rid, evidenceFileName(target, evidence.screenshotPath)), evidence.screenshotPath],
         ];
         if (result.jsonPath && existsSync(result.jsonPath)) {
           uploads.push(['vision', keyForScreenshot(rid, 'vision.json'), result.jsonPath]);

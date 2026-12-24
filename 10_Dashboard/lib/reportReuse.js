@@ -151,7 +151,7 @@ export function buildReusedSection(section, { newRequestId, sourceRequestId, sou
   return out;
 }
 
-async function copyEvidence(projectRoot, sourceRequestId, newRequestId) {
+async function copyEvidence(projectRoot, sourceRequestId, newRequestId, slug) {
   const cacheRoot = join(projectRoot, '03_Screenshots', '_evidence_cache');
   const srcDir = join(cacheRoot, sourceRequestId);
   const dstDir = join(cacheRoot, newRequestId);
@@ -180,6 +180,8 @@ async function copyEvidence(projectRoot, sourceRequestId, newRequestId) {
   mkdirSync(dstDir, { recursive: true });
   let copied = 0;
   for (const name of names) {
+    // `<slug>__file` belongs to one company of a multi-company request.
+    if (name.includes('__') && !name.startsWith(`${slug}__`)) continue;
     const from = join(srcDir, name);
     if (!existsSync(from)) continue;
     copyFileSync(from, join(dstDir, name));
@@ -217,7 +219,7 @@ export async function applyReuse(projectRoot, { request, item, source }) {
 
   let evidenceFiles = 0;
   try {
-    evidenceFiles = await copyEvidence(projectRoot, source.requestId, request.id);
+    evidenceFiles = await copyEvidence(projectRoot, source.requestId, request.id, item.slug);
   } catch (err) {
     // Evidence is supporting material; the report itself is already saved.
     logError('report reuse: evidence copy failed', { requestId: request.id, error: err.message });
