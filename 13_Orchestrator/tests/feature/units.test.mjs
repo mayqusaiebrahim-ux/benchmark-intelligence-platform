@@ -432,3 +432,10 @@ test('company URL resolution table', () => {
   assert.equal(resolveOfficialUrl('Booking.com'), 'https://www.booking.com/');
   assert.equal(resolveOfficialUrl('Nonexistent Co'), null);
 });
+
+test('grounding: an on-screen control state is not an absence claim, a missing capability still is', async () => {
+  const { checkReportGrounding } = await import('../../runtime/featureCompletion.js');
+  assert.deepEqual(checkReportGrounding('The date field has no selected value.'), []);
+  assert.equal(checkReportGrounding('The site has no flight search.').length, 1);
+  assert.equal(checkReportGrounding('The date field has no selected value and the site has no chat.').length, 1);
+});

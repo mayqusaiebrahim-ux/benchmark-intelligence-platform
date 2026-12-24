@@ -226,9 +226,13 @@ export function checkReportGrounding(md, { hasReferrerMetadata = false } = {}) {
     '\\bnot\\s+reached\\s+in\\s+this\\s+run\\b',
   ].join('|'), 'i');
 
+  // The state of a form control on screen ("the date field has no selected
+  // value") describes what was captured, not a missing capability.
+  const CONTROL_STATE = /\b(?:has|have)\s+no\s+(?:selected|preselected|pre-selected|default|entered|prefilled|pre-filled|chosen)\b/gi;
+
   // sentence-by-sentence so a scoping clause elsewhere can't mask it
   for (const sentence of text.split(/(?<=[.!?\n])\s+/)) {
-    if (ABSENCE.test(sentence) && !SCOPED.test(sentence)) {
+    if (ABSENCE.test(sentence.replace(CONTROL_STATE, '')) && !SCOPED.test(sentence)) {
       out.push(`report makes an unscoped absence claim ("${sentence.trim().slice(0, 90)}…") — absence must be scoped to the captured evidence`);
       break;
     }

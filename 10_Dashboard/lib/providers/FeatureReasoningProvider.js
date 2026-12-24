@@ -173,6 +173,7 @@ function buildPrompt({ prompt, company, feature, target, previousOutput }) {
   lines.push('- Every strength, friction and recommendation must name a specific element of THIS page (quote its visible label or text, and say where it sits). If a sentence would be equally true of most websites, delete it.');
   lines.push('- Look at: visual hierarchy, the primary task and what competes with it, content order down the page, grouping and spacing, consistency between components, CTA wording, form inputs and defaults, trust signals, urgency or promotional patterns, readability and contrast, language/currency cues, and any AI feature.');
   lines.push('- Judge against widely accepted UX principles and name the principle. Do not claim facts about other companies or products.');
+  lines.push('- A report is REJECTED if any sentence says "has no", "there is no", "lacks", "is missing", "is absent" or "does not show/offer/provide". This applies to every bullet, table cell and sub-section. Describe what IS there, or write "no X is visible in the capture".');
   lines.push('- Never report pixel values, contrast ratios or other measurements you cannot take from an image.');
   lines.push('');
   lines.push('STRUCTURE the report in markdown, each section under a "## " heading with exactly these titles, in this order:');
