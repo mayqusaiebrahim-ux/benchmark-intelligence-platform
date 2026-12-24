@@ -33,6 +33,32 @@ export async function waitForRenderedContent(page, { timeoutMs = RENDER_WAIT_MS 
   }
 }
 
+const BASE_PAGE_WAIT_MS = 20000;
+const BASE_PAGE_MIN_CONTROLS = 8;
+
+/**
+ * For a base page (homepage): a loading screen with a cookie banner already has
+ * text, so also wait until the page offers several visible controls outside
+ * cookie / consent / dialog boxes. Bounded and best-effort; never throws.
+ */
+export async function waitForBasePage(page, { timeoutMs = BASE_PAGE_WAIT_MS } = {}) {
+  try {
+    await page.waitForFunction((min) => {
+      const skip = '[role="dialog"], [aria-modal="true"], dialog, [id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i]';
+      const controls = Array.from(document.querySelectorAll('a[href], button, input, select, [role="button"]')).filter((el) => {
+        const box = el.getBoundingClientRect();
+        const wrapper = el.closest(skip);
+        return box.width > 0 && box.height > 0 && (!wrapper || wrapper === document.body || wrapper === document.documentElement);
+      });
+      return controls.length >= min;
+    }, BASE_PAGE_MIN_CONTROLS, { timeout: timeoutMs, polling: 500 });
+    return true;
+  } catch {
+    logInfo('Navigation Runner: base page still looked unfinished after the bounded wait — capturing anyway', { waitedMs: timeoutMs });
+    return false;
+  }
+}
+
 const SCREENSHOT_TIMEOUT_MS = 10000;
 
 /**
@@ -230,6 +256,7 @@ export async function captureStepEvidence(page, { companySlug, runId, index, ste
     // CAPTURE_FULL_PAGE=false restores viewport-only on a memory-tight host.
     await waitForRenderedContent(page);
     const basePage = step.id === 'step_01_entry' && !step.goal_driven;
+    if (basePage) await waitForBasePage(page);
     const popupsClosed = basePage ? await dismissPopups(page) : 0;
     const shot = basePage && process.env.CAPTURE_FULL_PAGE !== 'false'
       ? await takeFullPageScreenshot(page, screenshotPath)

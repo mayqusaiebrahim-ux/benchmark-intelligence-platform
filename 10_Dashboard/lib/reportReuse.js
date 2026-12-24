@@ -67,7 +67,9 @@ export function reportRelPath(feature, requestId) {
  */
 export function extractCompanySection(markdown, slug) {
   const markerRe = new RegExp(`<!--\\s*benchmark-target:[^>]*\\bslug=${escapeRe(slug)}(\\s|\\|)`);
-  for (const part of String(markdown || '').split(/^(?=## )/m)) {
+  // Split only at company headings (those followed by the target marker):
+  // the analysis inside a company section has its own `## ` headings.
+  for (const part of String(markdown || '').split(/^(?=## [^\n]*\r?\n\s*<!--\s*benchmark-target:)/m)) {
     if (part.startsWith('## ') && markerRe.test(part)) return part.trimEnd();
   }
   return null;
