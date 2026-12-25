@@ -2059,40 +2059,9 @@ function splitCompanyReports(md) {
     }));
 }
 
-const RATING_SCORE = { good: 3, mid: 2, low: 1 };
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 };
-const ratingTone = rating => RATING_TONE[String(rating).toLowerCase().trim()] || 'mid';
 const byPriority = recs => [...recs].sort((a, b) =>
   (PRIORITY_ORDER[(a.priority || '').toLowerCase()] ?? 1) - (PRIORITY_ORDER[(b.priority || '').toLowerCase()] ?? 1));
-
-function comparisonTableHtml(sites) {
-  const areas = [];
-  for (const s of sites) for (const row of s.parsed.assessment || []) {
-    if (!areas.some(a => a.toLowerCase() === row.label.toLowerCase())) areas.push(row.label);
-  }
-  if (!areas.length) return '';
-  const body = areas.map(area => {
-    const cells = sites.map(s => (s.parsed.assessment || []).find(r => r.label.toLowerCase() === area.toLowerCase()));
-    const scores = cells.filter(Boolean).map(r => RATING_SCORE[ratingTone(r.rating)]);
-    const best = Math.max(...scores);
-    const differs = scores.some(n => n !== best);
-    return `<tr><th scope="row">${escapeHtml(area)}</th>${cells.map(r => r ? `
-      <td class="${differs && RATING_SCORE[ratingTone(r.rating)] === best ? 'cmp-best' : ''}">
-        <span class="assess-chip assess-${ratingTone(r.rating)}">${escapeHtml(r.rating)}</span>
-        ${r.why ? `<p>${escapeHtml(r.why)}</p>` : ''}
-      </td>` : '<td><p>Not rated</p></td>').join('')}</tr>`;
-  }).join('');
-  return `
-    <section class="report-assess" aria-label="Rated one by one">
-      <div class="report-sec-head"><h2>Rated one by one</h2><span class="report-sec-note">Each site was rated on its own</span></div>
-      <div class="cmp-scroll">
-        <table class="cmp-table">
-          <thead><tr><th scope="col">Area</th>${sites.map(s => `<th scope="col">${escapeHtml(s.name)}</th>`).join('')}</tr></thead>
-          <tbody>${body}</tbody>
-        </table>
-      </div>
-    </section>`;
-}
 
 function comparisonCardsHtml(sites, title, cls, pick) {
   return `
@@ -2167,16 +2136,13 @@ async function loadRanking(requestId) {
 function comparisonHtml({ md, feature, evidence, requested }) {
   const sites = splitCompanyReports(md).map(c => ({ ...c, parsed: parseReport(c.md, { company: c.name, feature }) }));
   const missing = (requested || []).filter(name => !sites.some(s => s.name.toLowerCase() === name.toLowerCase()));
-  const unrated = sites.filter(s => !s.parsed.assessment).map(s => s.name);
   const shots = (evidence && evidence.screenshots) || [];
   const note = (tag, text) => `<aside class="report-limits" role="note"><span class="report-limits-tag">${tag}</span><p>${escapeHtml(text)}</p></aside>`;
 
   return `
     ${missing.length ? note('Not included', `${missing.join(', ')}: no report was produced.`) : ''}
-    ${unrated.length ? note('No ratings', `${unrated.join(', ')}: this report has no ratings table. Run it fresh to include it in the table.`) : ''}
     ${comparisonShotsHtml(sites, shots, feature)}
     <div id="cmp-rank" aria-live="polite"></div>
-    ${comparisonTableHtml(sites)}
     ${comparisonCardsHtml(sites, 'Worth taking from each', 'col-strength', p => p.strengths.slice(0, 3))}
     ${comparisonCardsHtml(sites, 'Fix first on each', 'col-friction', p => byPriority(p.recommendations).slice(0, 3).map(r => ({ heading: r.title, detail: r.why })))}
     <div class="report-sec-head"><h2>Each company in detail</h2></div>
