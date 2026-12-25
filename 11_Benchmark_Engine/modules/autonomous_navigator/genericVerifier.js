@@ -232,6 +232,11 @@ function isVerbActionToken(token) {
   return false;
 }
 
+// A site's front page: "/", a bare locale ("/ar/", "/en-gb") or an index file.
+function isHomePath(url) {
+  try { return /^\/(([a-z]{2}(-[a-z]{2})?)\/?|index(\.[a-z-]+)?\.[a-z]+)?$/i.test(new URL(url).pathname); } catch { return false; }
+}
+
 /**
  * @returns {{
  *   reached: boolean,
@@ -361,7 +366,12 @@ export function genericVerify(observation, featureLabel) {
     ? specificKind
     : (lexicalMatch || specificKind || structuralMatch);
   const scoreReached = confidence === 'high' || confidence === 'medium';
-  const reached = scoreReached && identified;
+  // A front page full of destination cards and prices reads as a results page
+  // (observed live: Booking.com "Search Results" accepted before any search).
+  // Results are never the front page.
+  const stillHome = wantKinds.includes('results') && isHomePath(o.url);
+  const reached = scoreReached && identified && !stillHome;
+  if (stillHome && scoreReached && identified) signals.push('not accepted: still on the front page, so no search has been run');
   if (scoreReached && !identified) {
     signals.push(`not accepted: only a generic "${kind}" page, or evidence too weak/incoherent — "${featureLabel}" does not appear in the headings, URL, or as coherent on-page control evidence`);
   }
