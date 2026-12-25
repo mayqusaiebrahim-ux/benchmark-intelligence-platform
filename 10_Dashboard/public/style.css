@@ -1771,6 +1771,12 @@ a.ev-omnibox:hover { color: var(--accent); }
 .cmp-table td.cmp-best { border-color: var(--green); }
 .cmp-table td p { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .cmp-block { margin: 0 0 34px; }
+.cmp-leader { font-size: 16px; font-weight: 660; margin: 0 0 6px; }
+.cmp-verdict { font-size: 14px; line-height: 1.7; margin: 0 0 16px; }
+.cmp-rank { list-style: none; margin: 0 0 22px; padding: 0; }
+.cmp-rank li { border-top: 1px solid var(--border); padding: 14px 0; }
+.cmp-rank h3 { font-size: 13px; color: var(--text-2); margin: 0 0 8px; }
+.cmp-order { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
 .cmp-shot { margin: 0; }
 .cmp-shot figcaption { font-size: 14px; font-weight: 660; margin: 0 0 8px; }
 .cmp-shot button { display: block; width: 100%; padding: 0; border: 1px solid var(--border-2); border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }

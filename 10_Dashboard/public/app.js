@@ -2083,8 +2083,8 @@ function comparisonTableHtml(sites) {
       </td>` : '<td><p>Not rated</p></td>').join('')}</tr>`;
   }).join('');
   return `
-    <section class="report-assess" aria-label="Side by side">
-      <div class="report-sec-head"><h2>Side by side</h2><span class="report-sec-note">Outlined cells lead that area</span></div>
+    <section class="report-assess" aria-label="Rated one by one">
+      <div class="report-sec-head"><h2>Rated one by one</h2><span class="report-sec-note">Each site was rated on its own</span></div>
       <div class="cmp-scroll">
         <table class="cmp-table">
           <thead><tr><th scope="col">Area</th>${sites.map(s => `<th scope="col">${escapeHtml(s.name)}</th>`).join('')}</tr></thead>
@@ -2129,6 +2129,41 @@ function comparisonShotsHtml(sites, shots, feature) {
     </section>`;
 }
 
+function rankingHtml(r) {
+  const borrow = r.borrow.length ? `
+    <ul class="pt-list cmp-borrow">${r.borrow.map(b => `<li class="pt"><div class="pt-head">From ${escapeHtml(b.from)}: ${escapeHtml(b.what)}</div>${b.why ? `<p class="pt-detail">${escapeHtml(b.why)}</p>` : ''}</li>`).join('')}</ul>` : '';
+  return `
+    <section class="report-assess" aria-label="Who does it better">
+      <div class="report-sec-head"><h2>Who does it better</h2><span class="report-sec-note">${escapeHtml(r.sites.join(' vs '))}, judged together</span></div>
+      ${r.leader ? `<p class="cmp-leader">Strongest overall: ${escapeHtml(r.leader)}</p>` : ''}
+      ${r.verdict ? `<p class="cmp-verdict">${escapeHtml(r.verdict)}</p>` : ''}
+      <ul class="cmp-rank">
+        ${r.areas.map(a => `<li>
+          <h3>${escapeHtml(a.area)}</h3>
+          <p class="cmp-order">${a.tie ? '<span class="assess-chip">No clear difference</span>' : a.ranking.map((n, i) => `<span class="assess-chip${i ? '' : ' assess-good'}">${i + 1}. ${escapeHtml(n)}</span>`).join('')}</p>
+          <p class="pt-detail">${escapeHtml(a.why)}</p>
+        </li>`).join('')}
+      </ul>
+      ${borrow}
+    </section>`;
+}
+
+async function loadRanking(requestId) {
+  const box = document.getElementById('cmp-rank');
+  if (!box) return;
+  box.dataset.request = requestId;
+  const current = () => box.isConnected && box.dataset.request === requestId;
+  box.innerHTML = '<div class="loading-state"><div class="spinner"></div><div>Comparing the sites with each other…</div></div>';
+  try {
+    const ranking = await api.post(`/api/requests/${encodeURIComponent(requestId)}/comparison`, {});
+    if (current()) box.innerHTML = rankingHtml(ranking);
+  } catch (e) {
+    if (!current()) return;
+    box.innerHTML = `<aside class="report-limits" role="note"><span class="report-limits-tag">Not ranked</span><p>${escapeHtml(e.message)}</p><button type="button" class="pt-more">Try again</button></aside>`;
+    box.querySelector('button').onclick = () => loadRanking(requestId);
+  }
+}
+
 function comparisonHtml({ md, feature, evidence, requested }) {
   const sites = splitCompanyReports(md).map(c => ({ ...c, parsed: parseReport(c.md, { company: c.name, feature }) }));
   const missing = (requested || []).filter(name => !sites.some(s => s.name.toLowerCase() === name.toLowerCase()));
@@ -2140,6 +2175,7 @@ function comparisonHtml({ md, feature, evidence, requested }) {
     ${missing.length ? note('Not included', `${missing.join(', ')}: no report was produced.`) : ''}
     ${unrated.length ? note('No ratings', `${unrated.join(', ')}: this report has no ratings table. Run it fresh to include it in the table.`) : ''}
     ${comparisonShotsHtml(sites, shots, feature)}
+    <div id="cmp-rank" aria-live="polite"></div>
     ${comparisonTableHtml(sites)}
     ${comparisonCardsHtml(sites, 'Worth taking from each', 'col-strength', p => p.strengths.slice(0, 3))}
     ${comparisonCardsHtml(sites, 'Fix first on each', 'col-friction', p => byPriority(p.recommendations).slice(0, 3).map(r => ({ heading: r.title, detail: r.why })))}
@@ -2241,6 +2277,7 @@ async function renderFeatureReport(requestId) {
         ${reusedNoticeHtml(requestId, cb?.items || [])}
         ${comparisonHtml({ md: reportMd, feature, evidence, requested: cb?.companies })}
       </article>`);
+    loadRanking(requestId);
     return;
   }
 

@@ -23,6 +23,7 @@ import { authMiddleware, requireUser, getIdentity, authStatus, displaySnapshot, 
 import { startBenchmark, getRunStatus } from './lib/benchmarkService.js';
 import { findReusableReport, applyReuse, clearCompanySection, plannedRealRuns, reuseWindowDays } from './lib/reportReuse.js';
 import { checkRunAllowed, usageFor } from './lib/runLimits.js';
+import { getComparison, ComparisonUnavailable } from './lib/comparisonService.js';
 import { BenchmarkScheduler } from '../11_Benchmark_Engine/scheduler/BenchmarkScheduler.js';
 import { EVENTS } from '../11_Benchmark_Engine/scheduler/progressEvents.js';
 import { logInfo, logError } from '../shared/logger.mjs';
@@ -783,6 +784,21 @@ app.patch('/api/requests/:id/items/:slug', async (req, res) => {
     }
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+// ─── API: rank the sites of a comparison against each other ────────────────
+// POST because the first call for a report costs one model request; the answer
+// is then served from the saved copy.
+app.post('/api/requests/:id/comparison', async (req, res) => {
+  const owned = ownedRequestOr404(req, res, req.params.id);
+  if (!owned) return;
+  try {
+    res.json(await getComparison(PROJECT, owned));
+  } catch (err) {
+    if (err instanceof ComparisonUnavailable) return res.status(409).json({ error: err.message });
+    logError('comparison failed', { requestId: owned.id, error: err.message });
+    res.status(502).json({ error: 'The sites could not be ranked just now. The reports below are unaffected.' });
   }
 });
 
